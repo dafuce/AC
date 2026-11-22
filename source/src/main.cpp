@@ -34,6 +34,7 @@ VAR(resetcfg, 0, 0, 1);
 extern void makeplayer1bot();
 
 bool botrunner = false;
+bool botdebug = false;
 string botconnect = "127.0.0.1";
 int botport = CUBE_DEFAULT_SERVER_PORT;
 string botname = "localbot";
@@ -1299,6 +1300,13 @@ int main(int argc, char **argv)
                     else if(!strcmp(argv[i], "--bot"))
                     {
                         botrunner = true;
+                    }
+                    else if(!strcmp(argv[i], "--bot-debug") || !strcmp(argv[i], "--debug"))
+                    {
+                        botrunner = true;
+                        botdebug = true;
+FILE *dbgf = fopen("ac_bot_debug.log", "w");
+if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
                     }
                     else if(!strncmp(argv[i], "--bot-connect=", 14))
                     {

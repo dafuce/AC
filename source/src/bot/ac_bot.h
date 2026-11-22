@@ -31,6 +31,8 @@ public:
                                    float flMaxHeight=JUMP_HEIGHT);
      virtual bool HeadToTargetEnt(void);
      virtual bool DoSPStuff(void);
+      virtual bool HandleCTFObjectives(void);
+     virtual playerent *GetCTFEnemy(void);
 
      virtual void Spawn(void);
 };

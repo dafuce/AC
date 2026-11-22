@@ -35,6 +35,11 @@ void CACBot::Spawn()
      m_iStuckCheckDelay = lastmillis + 250;
      m_bStuck = false;
      m_iStuckTime = 0;
+     m_vWatchdogPos = g_vecZero;
+     m_iWatchdogTime = lastmillis;
+     m_iUnstuckUntil = 0;
+     m_szLastDecision[0] = 0;
+     m_iLastDecisionLog = 0;
      m_iStrafeTime = m_iStrafeCheckDelay = 0;
      m_iMoveDir = DIR_NONE;
 

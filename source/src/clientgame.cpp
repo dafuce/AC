@@ -631,6 +631,11 @@ bool showhudtimer(int maxsecs, int startmillis, const char *msg, bool flash)
     return true;
 }
 
+int respawntime()
+{
+    return m_ctf ? 10000 : (m_flags_ ? 5000 : 2000);
+}
+
 int lastspawnattempt = 0;
 
 void showrespawntimer()
@@ -643,8 +648,16 @@ void showrespawntimer()
     }
     else if(player1->state==CS_DEAD && m_flags_ && (!player1->isspectating() || player1->spectatemode==SM_DEATHCAM))
     {
-        int secs = 5;
-        showhudtimer(secs, player1->lastdeath, "READY!", lastspawnattempt >= arenaintermission && lastmillis < lastspawnattempt+100);
+        int millis = respawntime();
+        int elapsed = lastmillis - player1->lastdeath;
+        int remaining = max(millis - elapsed, 0);
+        if(remaining > 0)
+        {
+            int current = (remaining + 999) / 1000;
+            defformatstring(msg)("%d", current);
+            hudeditf(HUDMSG_TIMER|HUDMSG_OVERWRITE, "%s", msg);
+        }
+        else hudeditf(HUDMSG_TIMER, "READY!");
     }
 }
 
@@ -853,7 +866,7 @@ bool tryrespawn()
         }
         else
         {
-            int respawnmillis = player1->lastdeath + (m_arena ? 0 : (m_ctf ? 10000 : (m_flags_ ? 5000 : 2000)));
+            int respawnmillis = player1->lastdeath + (m_arena ? 0 : respawntime());
             if(lastmillis>respawnmillis)
             {
                 player1->attacking = false;

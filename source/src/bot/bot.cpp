@@ -22,6 +22,24 @@ const vec g_vecZero(0, 0, 0);
 
 //Bot class begin
 
+// Logs a decision when it changes or every 2s while it persists (only with --bot-debug)
+void CBot::LogDecision(const char *tag, const char *fmt, ...)
+{
+     if (!botdebug || !m_pMyEnt) return;
+     if (!strcmp(tag, m_szLastDecision) && lastmillis - m_iLastDecisionLog < 2000) return;
+     defvformatstring(detail, fmt, fmt);
+     FILE *f = fopen("ac_bot_debug.log", "a");
+     if (f)
+     {
+          fprintf(f, "[%7d] %-10s %-14s pos(%.0f,%.0f,%.0f) wp:%s goalwp:%s | %s\n", lastmillis, m_pMyEnt->name, tag,
+                  (double)m_pMyEnt->o.x, (double)m_pMyEnt->o.y, (double)m_pMyEnt->o.z,
+                  m_pCurrentWaypoint ? "y" : "n", m_pCurrentGoalWaypoint ? "y" : "n", detail);
+          fclose(f);
+     }
+     copystring(m_szLastDecision, tag, sizeof(m_szLastDecision));
+     m_iLastDecisionLog = lastmillis;
+}
+
 CBot::~CBot()
 {
      // Delete all waypoints

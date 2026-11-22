@@ -2159,6 +2159,8 @@ bool CBot::HeadToWaypoint()
           vec from = m_pMyEnt->o;
           from.z -= (m_pMyEnt->eyeheight - 1.25f);
           float flEndDist;
+           if (m_pCurrentWaypoint->pNode->v_origin.z > m_pMyEnt->o.z + 0.75f && WPDist <= 6.0f)
+                m_pMyEnt->jumpnext = true;
           if (!IsVisible(from, FORWARD, 3.0f, false, &flEndDist) &&
               (GetDistance(from, m_pCurrentWaypoint->pNode->v_origin) > flEndDist))
           {

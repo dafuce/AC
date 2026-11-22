@@ -176,6 +176,9 @@ public:
      float m_iStuckCheckDelay;
      bool m_bStuck;
      int m_iStuckTime;
+     vec m_vWatchdogPos;
+     int m_iWatchdogTime;
+     int m_iUnstuckUntil;
      int m_iStrafeTime;
      int m_iStrafeCheckDelay;
      int m_iMoveDir;
@@ -242,10 +245,15 @@ public:
      void DoCombatNav(void);
      void MainAI(void);
      bool CheckStuck(void);
+     char m_szLastDecision[48];
+     int m_iLastDecisionLog;
+     void LogDecision(const char *tag, const char *fmt = "", ...);
      bool CheckJump(void);
      bool CheckCrouch(void);
      bool CheckStrafe(void);
      void CheckFOV(void);
+      virtual bool HandleCTFObjectives(void) { return false; }
+     virtual playerent *GetCTFEnemy(void) { return NULL; }
      bool IsVisible(const vec &o, bool CheckPlayers = false) { return ::IsVisible(m_pMyEnt->o, o,
                                                                       (CheckPlayers) ? m_pMyEnt :
                                                                        NULL); };
@@ -263,7 +271,7 @@ public:
      virtual entity *SearchForEnts(bool bUseWPs, float flRange=9999.0f,
                                    float flMaxHeight=JUMP_HEIGHT) = 0;
      virtual bool HeadToTargetEnt(void) = 0;
-     bool CheckItems(void);
+     bool CheckItems(float flRange = 9999.0f);
      bool InUnreachableList(entity *e);
      virtual bool DoSPStuff(void) = 0;
      vec GetEnemyPos(playerent *d);
@@ -397,6 +405,7 @@ public:
 #include "ac_bot.h"
 
 extern CBotManager BotManager;
+extern bool botdebug;
 extern const vec g_vecZero;
 extern CACWaypointClass WaypointClass;
 extern void kickallbots();

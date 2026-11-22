@@ -351,6 +351,7 @@ void drawktfindicator(playerent *p)
 }
 
 extern int oldfashionedgunstats;
+VARP(hudequipscale, 25, 85, 100);
 
 int getprevweaponsel(playerent *p) // get previous weapon or, if we don't know it, get the primary
 {
@@ -359,6 +360,11 @@ int getprevweaponsel(playerent *p) // get previous weapon or, if we don't know i
 
 void drawequipicons(playerent *p)
 {
+    float scale = hudequipscale/100.0f;
+    glPushMatrix();
+    glTranslatef(0, VIRTH, 0);
+    glScalef(scale, scale, 1);
+    glTranslatef(0, -VIRTH, 0);
     glDisable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(1.0f, 1.0f, 1.0f, 0.2f+(sinf(lastmillis/100.0f)+1.0f)/2.0f);
@@ -375,6 +381,7 @@ void drawequipicons(playerent *p)
 
     if(p->weaponsel && valid_weapon(p->weaponsel->type)) drawequipicon(HUDPOS_WEAPON*2, 1650, c, r);
     glEnable(GL_BLEND);
+    glPopMatrix();
 }
 
 void drawradarent(float x, float y, float yaw, int col, int row, float iconsize, bool pulse, const char *label = NULL, ...) PRINTFARGS(8, 9);
@@ -723,9 +730,18 @@ void drawradar_vicinity(playerent *p, int w, int h)
         int mapnamew = text_width(mapname);
         int mapnamex = centerpos.x - mapnamew/4;
         int mapnamey = centerpos.y + halfviewsize + 24;
+        string author;
+        const char *by = strstr(hdr.maptitle, " by ");
+        if(by && by[4]) copystring(author, by + 4);
+        else if(mapinfo_comment[0]) copystring(author, mapinfo_comment);
         glPushMatrix();
         glScalef(0.5f, 0.5f, 1.0f);
         draw_text(mapname, mapnamex*2, mapnamey*2, 255, 255, 255);
+        if(author[0])
+        {
+            int authorw = text_width(author);
+            draw_text(author, (centerpos.x - authorw/4)*2, (mapnamey + FONTH/2 + 4)*2, 180, 180, 180);
+        }
         glPopMatrix();
     }
 }
@@ -974,8 +990,8 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
         if(gametimedisplay)
         {
             const float clockscale = 1.5f;
-            int clockx = (VIRTW/4.0f*3.0f + 120)*2 - int(text_width(gtime)*clockscale + FONTH*clockscale/2);
-            int clocky = 1700 * 2;
+            int clockx = int(VIRTW - text_width(gtime) * clockscale / 2.0f);
+            int clocky = int(75 * clockscale);
             glPushMatrix();
             glScalef(clockscale, clockscale, 1.0f);
             if(gametimedisplay == 1 && gtmin == 0 && gtsec <= 59) draw_text(gtime, int(clockx/clockscale), int(clocky/clockscale), 255, 102, 0);
@@ -1096,13 +1112,18 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
         }
     }
 
-    if(p->state == CS_ALIVE || (p->state == CS_DEAD && p->spectatemode == SM_DEATHCAM))
+    if(p->state == CS_ALIVE || (p->state == CS_DEAD && p->spectatemode == SM_DEATHCAM) || player1->isspectating() || team_isspect(player1->team))
     {
         glLoadIdentity();
         glOrtho(0, VIRTW/2, VIRTH/2, 0, -1, 1);
 
         if(p->state == CS_ALIVE && !hidehudequipment)
         {
+            float scale = hudequipscale/100.0f;
+            glPushMatrix();
+            glTranslatef(0, VIRTH/2, 0);
+            glScalef(scale, scale, 1);
+            glTranslatef(0, -VIRTH/2, 0);
             pushfont("huddigits");
             draw_textf("\f%c%d", HUDPOS_HEALTH + HUDPOS_NUMBERSPACING, 823, rangecolor(p->health, "3955", 26, 51, 51), p->health);
             if(p->armour) draw_textf("%d", HUDPOS_ARMOUR + HUDPOS_NUMBERSPACING, 823, p->armour);
@@ -1116,9 +1137,10 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
                 glMatrixMode(GL_PROJECTION);
             }
             popfont();
+            glPopMatrix();
         }
 
-        if((m_flags_ || m_teammode) && !hideteamscorehud)
+        if((m_flags_ || m_teammode) && (!hideteamscorehud || player1->isspectating() || team_isspect(player1->team)))
         {
             glLoadIdentity();
             glOrtho(0, VIRTW, VIRTH, 0, -1, 1);
@@ -1126,7 +1148,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
             turn_on_transparency(255);
             int scores[4], offs = m_flags_ ? 0 : 2;
             calcteamscores(scores);
-            const int teamscoreiconsize = 120, teamscoregap = 20, teamscoretop = 20, teamscoretextgap = 10;
+            const int teamscoreiconsize = 120, teamscoregap = 180, teamscoretop = 20, teamscoretextgap = 10;
             int teamscorex = VIRTW / 2 - (teamscoreiconsize*2 + teamscoregap) / 2;
             int playerteam = team_isactive(player1->team) ? team_base(player1->team) : 0;
 

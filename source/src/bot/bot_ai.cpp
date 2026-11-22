@@ -110,7 +110,10 @@ bool CBot::FindEnemy(void)
             if ((m_pMyEnt->enemy->state == CS_ALIVE) && (IsVisible(m_pMyEnt->enemy)))
                 return true;
             else
+            {
                 m_pPrevEnemy = m_pMyEnt->enemy;
+                m_pMyEnt->enemy = NULL;
+            }
         }
         else
             m_pMyEnt->enemy = NULL;
@@ -781,6 +784,39 @@ void CBot::MainAI()
     if (!BotManager.BotsShoot() && m_pMyEnt->enemy)
         m_pMyEnt->enemy = NULL; // Clear enemy when bots may not shoot
 
+    // Watchdog: if the bot hardly moved for a few seconds, break out with random movement
+    if (m_iUnstuckUntil > lastmillis)
+    {
+        m_pMyEnt->move = 1;
+        if (RandomLong(0, 20) == 0) m_pMyEnt->jumpnext = true;
+        LogDecision("UNSTUCK", "random walk until %d", m_iUnstuckUntil);
+        AddDebugText("Unstuck movement");
+        return;
+    }
+    {
+        vec cur = m_pMyEnt->o, prev = m_vWatchdogPos;
+        cur.z = prev.z = 0;
+        if (m_eCurrentBotState == STATE_ENEMY || m_vWatchdogPos == g_vecZero || GetDistance(cur, prev) > 3.0f)
+        {
+            m_vWatchdogPos = m_pMyEnt->o;
+            m_iWatchdogTime = lastmillis;
+        }
+        else if (lastmillis - m_iWatchdogTime > 2500)
+        {
+            ResetWaypointVars();
+            m_vGoal = g_vecZero;
+            m_pTargetEnt = NULL;
+            m_pMyEnt->targetyaw = WrapYZAngle(m_pMyEnt->yaw + RandomLong(90, 270));
+            m_pMyEnt->jumpnext = true;
+            m_iUnstuckUntil = lastmillis + RandomLong(700, 1300);
+            LogDecision("WATCHDOG", "no movement 2.5s, state=%d: route reset", (int)m_eCurrentBotState);
+            m_vWatchdogPos = m_pMyEnt->o;
+            m_iWatchdogTime = lastmillis;
+            m_pMyEnt->move = 1;
+            return;
+        }
+    }
+
     if (m_bGoToDebugGoal) // For debugging the waypoint navigation
     {
         if (!HeadToGoal())
@@ -791,11 +827,65 @@ void CBot::MainAI()
         else
             AddDebugText("Heading to debug goal...");
     }
-    if (BotManager.BotsShoot() && FindEnemy()) // Combat
+    bool ctfObjective = false;
+    bool ctfRecoverOwnFlag = false;
+    bool ctfDeliverEnemyFlag = false;
+    bool ctfTakeEnemyFlag = false;
+    bool ctfCarryingEnemyFlag = false;
+    if(m_ctf && team_isactive(m_pMyEnt->team))
+    {
+        flaginfo &ownflag = flaginfos[team_base(m_pMyEnt->team)];
+        flaginfo &enemyflag = flaginfos[team_opposite(team_base(m_pMyEnt->team))];
+        ctfCarryingEnemyFlag = enemyflag.actor == m_pMyEnt;
+        ctfRecoverOwnFlag = ownflag.state == CTFF_DROPPED;
+        ctfDeliverEnemyFlag = ctfCarryingEnemyFlag && !ctfRecoverOwnFlag;
+        ctfTakeEnemyFlag = enemyflag.state == CTFF_DROPPED && !ctfRecoverOwnFlag && !ctfDeliverEnemyFlag;
+        ctfObjective = ctfRecoverOwnFlag || ctfDeliverEnemyFlag || ctfTakeEnemyFlag;
+    }
+
+    if(ctfCarryingEnemyFlag)
+    {
+        if(CheckItems(25.0f))
+        {
+            CheckReload();
+            AddDebugText("CTF carrier seeking supplies");
+            LogDecision("CTF-SUPPLY", "seeking nearby health or ammo");
+            m_eCurrentBotState = STATE_ENT;
+            return;
+        }
+    }
+
+    if (ctfObjective && HandleCTFObjectives())
+    {
+        CheckReload();
+        if (ctfRecoverOwnFlag)
+        {
+            AddDebugText("Recovering own flag");
+            LogDecision("CTF-RECOVER", "own flag dropped, recovering it before delivery");
+        }
+        else if (ctfTakeEnemyFlag)
+        {
+            AddDebugText("Taking enemy flag");
+            LogDecision("CTF-TAKE", "enemy flag dropped, navigating to pick it up");
+        }
+        else
+        {
+            AddDebugText("Delivering enemy flag");
+            LogDecision("DELIVER", "carrying enemy flag, heading to own base");
+        }
+        m_eCurrentBotState = STATE_SP;
+        return;
+    }
+    playerent *ctfEnemy = BotManager.BotsShoot() ? GetCTFEnemy() : NULL;
+    if (ctfEnemy)
+        m_pMyEnt->enemy = ctfEnemy;
+
+    if (BotManager.BotsShoot() && (ctfEnemy || FindEnemy())) // Combat
     {
         CheckReload();
         CheckScope();
         AddDebugText("has enemy");
+        LogDecision("COMBAT", "enemy=%s ctfCarrier=%d", m_pMyEnt->enemy ? m_pMyEnt->enemy->name : "?", ctfEnemy ? 1 : 0);
         // Use best weapon
         ChoosePreferredWeapon();
         // Shoot at enemy
@@ -811,11 +901,27 @@ void CBot::MainAI()
         if (!CheckJump())
             DoCombatNav();
     }
+    else if (HandleCTFObjectives())
+    {
+        CheckReload();
+        if (ctfTakeEnemyFlag)
+        {
+            AddDebugText("Taking enemy flag");
+            LogDecision("CTF-TAKE", "enemy flag dropped, navigating to pick it up");
+        }
+        else
+        {
+            AddDebugText("Heading to CTF flag");
+            LogDecision("CTF-NAV", "goal=(%.0f,%.0f,%.0f)", m_vGoal.x, m_vGoal.y, m_vGoal.z);
+        }
+        m_eCurrentBotState = STATE_SP;
+    }
     else if (CheckHunt() && HuntEnemy())
     {
         CheckReload();
         CheckScope();
         AddDebugText("Hunting to %s", m_pHuntTarget->name);
+        LogDecision("HUNT", "target=%s", m_pHuntTarget->name);
         m_eCurrentBotState = STATE_HUNT;
     }
     // Heading to an interesting entity(ammo, armour etc)
@@ -823,6 +929,7 @@ void CBot::MainAI()
     {
         CheckReload();
         AddDebugText("has ent");
+        LogDecision("ITEM", "heading to entity");
         m_eCurrentBotState = STATE_ENT;
     }
     else if (m_classicsp && DoSPStuff()) // Home to goal, find/follow friends etc.
@@ -844,6 +951,7 @@ void CBot::MainAI()
         bool bDoNormalNav = true;
 
         AddDebugText("normal nav");
+        LogDecision("NORMAL-NAV", "wpcount=%d ctf=%d", WaypointClass.m_iWaypointCount, m_ctf ? 1 : 0);
 
         // Make sure the bot looks straight forward and not up or down
         m_pMyEnt->pitch = 0;
@@ -1809,7 +1917,7 @@ bool CBot::WaterNav()
     return false;
 }
 
-bool CBot::CheckItems()
+bool CBot::CheckItems(float flRange)
 {
     if (!m_pCurrentGoalWaypoint && !CheckJump() && CheckStuck())
     {
@@ -1827,7 +1935,7 @@ bool CBot::CheckItems()
             return false;
         else
         {
-            m_pTargetEnt = SearchForEnts(!m_classicsp);
+            m_pTargetEnt = SearchForEnts(!m_classicsp, flRange);
             m_iCheckEntsDelay = lastmillis + RandomLong(2500, 5000);
         }
     }

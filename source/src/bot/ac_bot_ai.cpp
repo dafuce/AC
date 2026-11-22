@@ -11,6 +11,112 @@
 #include "cube.h"
 #include "bot.h"
 
+bool CACBot::HandleCTFObjectives()
+{
+    if(!m_ctf || !m_pMyEnt || !team_isactive(m_pMyEnt->team)) return false;
+
+    int ownteam = team_base(m_pMyEnt->team);
+    flaginfo &ownflag = flaginfos[ownteam];
+    flaginfo &enemyflag = flaginfos[team_opposite(ownteam)];
+    vec goal;
+
+    if(ownflag.state == CTFF_DROPPED)
+    {
+        goal = ownflag.pos; // Recuperar bandera propia caída
+    }
+    else if(enemyflag.actor == m_pMyEnt)
+    {
+        goal = vec(ownflag.flagent->x, ownflag.flagent->y, ownflag.flagent->z);
+    }
+    else if(enemyflag.state == CTFF_DROPPED || enemyflag.state == CTFF_INBASE)
+    {
+        goal = enemyflag.pos; // Tomar/capturar bandera enemiga
+    }
+    else
+    {
+        return false;
+    }
+
+    if(OUTBORD(int(goal.x), int(goal.y)))
+    {
+        m_pMyEnt->move = 0;
+        return false;
+    }
+    vec approachGoal(goal.x, goal.y, S(int(goal.x), int(goal.y))->floor + m_pMyEnt->eyeheight);
+    if(enemyflag.actor == m_pMyEnt && GetDistance(approachGoal) < 2.5f)
+    {
+        ResetWaypointVars();
+        m_pMyEnt->enemy = NULL;
+        m_pTargetEnt = NULL;
+        m_vGoal = goal;
+        m_pMyEnt->move = m_pMyEnt->strafe = 0;
+        return true;
+    }
+
+    if(GetDistance(approachGoal) <= 45.0f && IsReachable(approachGoal, 1.0f))
+    {
+        if(m_pCurrentWaypoint || m_pCurrentGoalWaypoint) ResetWaypointVars();
+        m_vGoal = goal;
+        m_pMyEnt->pitch = 0;
+        AimToVec(approachGoal);
+        m_pMyEnt->move = 1;
+        m_pMyEnt->strafe = 0;
+        return true;
+    }
+
+    waypoint_s *current = GetNearestWaypoint(15.0f);
+    waypoint_s *target = GetNearestWaypoint(goal, 40.0f);
+#ifdef WP_FLOOD
+    if(!current) current = GetNearestFloodWP(40.0f);
+    if(!current) current = GetNearestFloodWP(80.0f);
+    if(!target) target = GetNearestFloodWP(goal, 80.0f);
+    if(!target) target = GetNearestFloodWP(goal, 160.0f);
+#endif
+    if(!current || !target)
+    {
+        LogDecision("CTF-NOWP", "no waypoint: current=%d target=%d goal=(%.0f,%.0f,%.0f) own=%d enemy=%d", current ? 1 : 0, target ? 1 : 0,
+                    goal.x, goal.y, goal.z, ownflag.state, enemyflag.state);
+        m_pMyEnt->move = 0;
+        return false;
+    }
+
+    m_pMyEnt->enemy = NULL;
+    m_pTargetEnt = NULL;
+    m_vGoal = goal;
+
+    if(m_pCurrentGoalWaypoint != target)
+    {
+        LogDecision("CTF-NEWROUTE", "goal=(%.0f,%.0f,%.0f) currentWP=(%.0f,%.0f,%.0f) targetWP=(%.0f,%.0f,%.0f) carrying=%d",
+                    goal.x, goal.y, goal.z, current->pNode->v_origin.x, current->pNode->v_origin.y, current->pNode->v_origin.z,
+                    target->pNode->v_origin.x, target->pNode->v_origin.y, target->pNode->v_origin.z,
+                    enemyflag.actor == m_pMyEnt ? 1 : 0);
+        ResetWaypointVars();
+        SetCurrentWaypoint(current);
+        SetCurrentGoalWaypoint(target);
+    }
+
+    m_pMyEnt->pitch = 0;
+    if(HeadToGoal())
+    {
+        m_pMyEnt->move = 1;
+        return true;
+    }
+
+    ResetWaypointVars();
+    LogDecision("CTF-ROUTEFAIL", "HeadToGoal false (arrived or path failed), dist to goal=%.1f", GetDistance(goal));
+    return false;
+}
+
+playerent *CACBot::GetCTFEnemy()
+{
+    if(!m_ctf || !m_pMyEnt || !team_isactive(m_pMyEnt->team)) return NULL;
+
+    flaginfo &ownflag = flaginfos[team_base(m_pMyEnt->team)];
+    playerent *carrier = ownflag.state == CTFF_STOLEN ? ownflag.actor : NULL;
+    if(carrier && carrier->state == CS_ALIVE && !isteam(carrier->team, m_pMyEnt->team) && IsVisible(carrier)) return carrier;
+    return NULL;
+}
+
 weaponinfo_s WeaponInfoTable[MAX_WEAPONS] =
 {
     // DD: desired distance
@@ -263,10 +369,11 @@ entity *CACBot::SearchForEnts(bool bUseWPs, float flRange, float flMaxHeight)
 
     if (pNewTargetEnt)
     {
+        ResetWaypointVars();
+
         // Need waypoints to reach it?
         if (pBestWpt)
         {
-            ResetWaypointVars();
             SetCurrentWaypoint(pWptNearBot);
             SetCurrentGoalWaypoint(pBestWpt);
         }
@@ -349,7 +456,7 @@ bool CACBot::HeadToTargetEnt()
 
 bool CACBot::DoSPStuff()
 {
-    return false;
+    return HandleCTFObjectives();
 }
 
 // Code of CACBot - End
