@@ -455,6 +455,9 @@ void CBotManager::DelWaypoint(node_s *pNode)
             {
                 if (p->Entry->pNode == pNode)
                 {
+                    if (bots[i]->pBot->m_pCurrentWaypoint ||
+                        bots[i]->pBot->m_pCurrentGoalWaypoint)
+                        bots[i]->pBot->ResetWaypointVars();
                     delete p->Entry;
                     bots[i]->pBot->m_WaypointList[x][y].DeleteNode(p);
                     break;

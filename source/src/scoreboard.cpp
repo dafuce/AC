@@ -5,6 +5,12 @@
 
 void *scoremenu = NULL;
 bool needscoresreorder = true;
+int roundteamscores[2] = { 0, 0 };
+
+void resetroundscores()
+{
+    roundteamscores[0] = roundteamscores[1] = 0;
+}
 
 void showscores(bool on)
 {
@@ -121,7 +127,7 @@ void calcteamscores(int scores[4])
     loopi(2)
     {
         scores[i] = teamscores[i].flagscore;
-        scores[i + 2] = teamscores[i].frags;
+        scores[i + 2] = gamemode == GMODE_TEAMSURVIVOR || gamemode == GMODE_TEAMONESHOTONEKILL ? roundteamscores[i] : teamscores[i].frags;
     }
 }
 

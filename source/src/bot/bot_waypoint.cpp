@@ -830,10 +830,9 @@ void CWaypointClass::DeleteWaypoint(vec v_src)
           return;
      }
 
-     BotManager.DelWaypoint(pWP);
-
      // delete any paths that lead to this index...
      DeletePath(pWP);
+      BotManager.DelWaypoint(pWP);
 
      short x, y;
      GetNodeIndexes(pWP->v_origin, &x, &y);
@@ -1248,8 +1247,9 @@ void CWaypointClass::CalcCost(node_s *pNode)
           }
      }
 
-     if (UnderWater(pNode->v_origin)) // Water is annoying
-          flCost += 5.0f;
+      // Optional penalty for underwater waypoints.
+      // if (UnderWater(pNode->v_origin))
+      //      flCost += 5.0f;
 
      pNode->sCost = (short)flCost;
 }
@@ -1381,6 +1381,7 @@ void CWaypointClass::FloodThink()
                     if (pNode->Entry->ConnectedWPs.Empty() ||
                          pNode->Entry->ConnectedWPsWithMe.Empty())
                     {
+                          DeletePath(pNode->Entry);
                          BotManager.DelWaypoint(pNode->Entry);
                          pTemp = pNode;
                          pNode = pNode->next;

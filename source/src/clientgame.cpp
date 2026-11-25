@@ -4,6 +4,7 @@
 #include "bot/bot.h"
 
 extern bool botrunner;
+void setfollowplayer(int cn);
 
 int nextmode = 0;   // nextmode becomes gamemode after next map load
 VAR(gamemode, 1, 0, 0);
@@ -605,28 +606,31 @@ void moveotherplayers()
 
 bool showhudtimer(int maxsecs, int startmillis, const char *msg, bool flash)
 {
-    static string str = "";
-    static int tickstart = 0, curticks = -1, maxticks = -1;
+    static int timerstart = 0, curticks = -1, maxticks = -1, soundtick = -1;
     int nextticks = (lastmillis - startmillis) / 200;
-    if(tickstart!=startmillis || maxticks != 5*maxsecs)
+    if(timerstart != startmillis || maxticks != 5*maxsecs)
     {
-        tickstart = startmillis;
+        timerstart = startmillis;
         maxticks = 5*maxsecs;
         curticks = -1;
-        copystring(str, "\f3");
+        soundtick = -1;
     }
     if(curticks >= maxticks) return false;
     nextticks = min(nextticks, maxticks);
+    if(nextticks % 5 == 0 && soundtick != nextticks)
+    {
+        audiomgr.playsound(S_MENUENTER, SP_HIGHEST);
+        soundtick = nextticks;
+    }
     while(curticks < nextticks)
     {
-        if(++curticks%5) concatstring(str, ".");
-        else
-        {
-            defformatstring(sec)("%d", maxsecs - (curticks/5));
-            concatstring(str, sec);
-        }
+        ++curticks;
     }
-    if(nextticks < maxticks) hudeditf(HUDMSG_TIMER|HUDMSG_OVERWRITE, "%s", flash ? str : str+2);
+    if(nextticks < maxticks)
+    {
+        int current = maxsecs - nextticks / 5;
+        hudeditf(HUDMSG_TIMER|HUDMSG_OVERWRITE, flash ? "\f3%d" : "%d", current);
+    }
     else hudeditf(HUDMSG_TIMER, "%s", msg);
     return true;
 }
@@ -637,6 +641,62 @@ int respawntime()
 }
 
 int lastspawnattempt = 0;
+static int spectatefollowmillis = 0;
+static int spectatefollowdeathmillis = 0;
+
+static playerent *findlivingteammate(int skipcn = -1)
+{
+    if(!(m_ctf || gamemode == GMODE_TEAMSURVIVOR || gamemode == GMODE_TEAMONESHOTONEKILL) || !team_isactive(player1->team)) return NULL;
+    loopv(players)
+    {
+        playerent *p = players[i];
+        if(!p || p->state != CS_ALIVE || !isteam(p->team, player1->team) || p->clientnum == skipcn) continue;
+        return p;
+    }
+    return NULL;
+}
+
+static void updateautomaticteammatespectating()
+{
+    if(!(m_ctf || gamemode == GMODE_TEAMSURVIVOR || gamemode == GMODE_TEAMONESHOTONEKILL) || !team_isactive(player1->team) || player1->state != CS_DEAD || intermission || ispaused)
+    {
+        spectatefollowmillis = spectatefollowdeathmillis = 0;
+        return;
+    }
+
+    if(player1->spectatemode >= SM_FOLLOW1ST && player1->spectatemode <= SM_FOLLOW3RD_TRANSPARENT)
+    {
+        playerent *followed = players.inrange(player1->followplayercn) ? players[player1->followplayercn] : NULL;
+        if(followed && followed->state == CS_ALIVE)
+        {
+            spectatefollowdeathmillis = 0;
+            return;
+        }
+        if(!spectatefollowdeathmillis) spectatefollowdeathmillis = lastmillis;
+        if(lastmillis - spectatefollowdeathmillis < 500) return;
+
+        playerent *next = findlivingteammate(player1->followplayercn);
+        if(next)
+        {
+            spectatemode(SM_FOLLOW1ST);
+            setfollowplayer(next->clientnum);
+        }
+        spectatefollowdeathmillis = 0;
+        return;
+    }
+
+    spectatefollowdeathmillis = 0;
+    if(!spectatefollowmillis) spectatefollowmillis = max(player1->lastdeath, 1);
+    if(lastmillis - spectatefollowmillis < 500) return;
+
+    playerent *teammate = findlivingteammate();
+    if(teammate)
+    {
+        setfollowplayer(teammate->clientnum);
+        spectatemode(SM_FOLLOW1ST);
+    }
+    spectatefollowmillis = 0;
+}
 
 void showrespawntimer()
 {
@@ -722,6 +782,7 @@ void updateworld(int curtime, int lastmillis)        // main game update loop
     moveotherplayers();
     gets2c();
     showrespawntimer();
+    updateautomaticteammatespectating();
 
     // Added by Rick: let bots think
     if(m_botmode) BotManager.Think();
@@ -999,6 +1060,11 @@ static const char *killfeedname(playerent *d)
 
 static int fragstreak = 0;
 
+void resetfragstreak()
+{
+    fragstreak = 0;
+}
+
 void dokill(playerent *pl, playerent *act, bool gib, int gun)
 {
     if(pl->state!=CS_ALIVE || intermission) return;
@@ -1007,35 +1073,28 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
 
     const char *pname = killfeedname(pl);
     const char *aname = killfeedname(act);
-    const char *death = killmessage(gun, gib);
-    void (*outf)(const char *s, ...) = (pl == player1 || act == player1) ? hudoutf : conoutf;
 
     if(pl==act)
     {
-        outf("\f5%s suicided%s", pname, pl==player1 ? "!" : "");
+        killfeedoutf("\f5%s suicided%s", pname, pl==player1 ? "!" : "");
+        if(pl == player1) hudonlyf("You suicided");
     }
     else if(isteam(pl->team, act->team))
     {
-        if(pl == player1)
-        {
-            conoutf("\f5%s was %s by teammate %s", pname, death, aname);
-            hudonlyf("You were killed by teammate %s", aname);
-        }
-        else outf("\f5%s was %s by teammate %s", pname, death, aname);
+        killfeedkill(aname, pname, gun, true, gib);
+        if(pl == player1) hudonlyf("Teammate %s killed you", aname);
     }
     else
     {
+        killfeedkill(aname, pname, gun, false, gib);
         if(pl == player1)
         {
-            conoutf("\f5%s was %s by %s", pname, death, aname);
-            hudonlyf("You were killed by %s", aname);
+            hudonlyf("%s killed you", aname);
         }
         else if(act == player1)
         {
-            conoutf("\f5%s was %s by %s", pname, death, aname);
-            hudonlyf("You've killed %s", pname);
+            hudonlyf("You killed %s", pname);
         }
-        else outf("\f5%s was %s by %s", pname, death, aname);
     }
 
     if(pl == act || isteam(pl->team, act->team))
@@ -1248,6 +1307,7 @@ void startmap(const char *name, bool reset, bool norespawn)   // called just aft
 
     if(norespawn) return;
 
+    resetfragstreak();
     sendmapidenttoserver = true;
     if(m_botmode || botrunner) BotManager.BeginMap(name);
     else kickallbots();

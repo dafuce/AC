@@ -36,6 +36,9 @@ struct servergame
     int interm;
     int minremain, gamemillis, gamelimit, nextsendscore;
     int arenaround, arenaroundstartmillis;
+    int roundscores[2];
+    bool firstbloodawarded;
+    bool lastmanannounced[2];
     int lastfillup;
     vector<server_entity> sents;
     sflaginfo sflaginfos[2];
@@ -64,6 +67,9 @@ struct servergame
         nextsendscore = 0;
         arenaround = 0;
         arenaroundstartmillis = 0;
+        roundscores[0] = roundscores[1] = 0;
+        firstbloodawarded = false;
+        lastmanannounced[0] = lastmanannounced[1] = false;
         lastfillup = 0;
         sents.setsize(0);
         loopi(2) sflaginfos[i].actor_cn = -1;
@@ -1633,6 +1639,15 @@ void distributespawns()
 
 void checkitemspawns(int);
 
+void awardarenaround(int team)
+{
+    if(gamemode != GMODE_TEAMSURVIVOR && gamemode != GMODE_TEAMONESHOTONEKILL) return;
+    if(!team_isactive(team)) return;
+    int scoreteam = team_base(team);
+    sg->roundscores[scoreteam]++;
+    sendf(-1, 1, "ri3", SV_ROUNDSCORE, sg->roundscores[0], sg->roundscores[1]);
+}
+
 void arenacheck()
 {
     if(!m_arena || sg->interm || sg->gamemillis < sg->arenaround || !numactiveclients()) return;
@@ -1641,6 +1656,7 @@ void arenacheck()
     {   // start new arena round
         sg->arenaround = 0;
         sg->arenaroundstartmillis = sg->gamemillis;
+        sg->lastmanannounced[0] = sg->lastmanannounced[1] = false;
         distributespawns();
         checkitemspawns(60*1000); // the server will respawn all items now
         loopv(clients) if(clients[i]->type!=ST_EMPTY && clients[i]->isauthed)
@@ -1648,6 +1664,7 @@ void arenacheck()
             if(clients[i]->isonrightmap && team_isactive(clients[i]->team))
                 sendspawn(clients[i]);
         }
+
         return;
     }
 
@@ -1668,6 +1685,7 @@ void arenacheck()
         if(player1->state != CS_DEAD) alive = player1;
         if(enemies && (!alive_enemies || player1->state == CS_DEAD))
         {
+            if(m_teammode && alive) awardarenaround(alive->team);
             sendf(-1, 1, "ri2", SV_ARENAWIN, m_teammode ? (alive ? alive->clientnum : -1) : (alive && alive->type == ENT_BOT ? -2 : player1->state == CS_ALIVE ? player1->clientnum : -1));
             sg->arenaround = sg->gamemillis + 5000;
         }
@@ -1699,9 +1717,33 @@ void arenacheck()
         if((!ntc[0] || !ntc[1]) && (ntc[0] > 1 || ntc[1] > 1)) refillteams(true, FTR_AUTOTEAM);
     }
     if(!dead || sg->gamemillis < lastdeath + 500) return;
+    if(alive) awardarenaround(alive->team);
     sendf(-1, 1, "ri2", SV_ARENAWIN, alive ? alive->clientnum : -1);
     sg->arenaround = sg->gamemillis + 5000;
     if(sg->autoteam && m_teammode) refillteams(true);
+}
+
+void checklastmanstanding(int team)
+{
+    if(gamemode != GMODE_TEAMSURVIVOR && gamemode != GMODE_TEAMONESHOTONEKILL) return;
+    if(!team_isactive(team)) return;
+
+    int baseteam = team_base(team);
+    client *lastalive = NULL;
+    int alivecount = 0;
+    loopv(clients)
+    {
+        client &c = *clients[i];
+        if(c.type == ST_EMPTY || !c.isauthed || !c.isonrightmap || !team_isactive(c.team) || team_base(c.team) != baseteam || c.state.state != CS_ALIVE) continue;
+        lastalive = &c;
+        alivecount++;
+    }
+
+    if(alivecount == 1 && !sg->lastmanannounced[baseteam])
+    {
+        sendf(lastalive->clientnum, 1, "ri", SV_HUDMSG);
+        sg->lastmanannounced[baseteam] = true;
+    }
 }
 
 #define SPAMREPEATINTERVAL  20   // detect doubled lines only if interval < 20 seconds
@@ -1951,7 +1993,9 @@ void serverdamage(client *target, client *actor, int damage, int gun, bool gib, 
             suic = true;
             mlog(ACLOG_INFO, "[%s] %s suicided", actor->hostname, actor->name);
         }
-        sendf(-1, 1, "ri5", gib ? SV_GIBDIED : SV_DIED, target->clientnum, actor->clientnum, actor->state.frags, gun);
+        bool firstblood = !sg->firstbloodawarded && !suic && !tk;
+        if(firstblood) sg->firstbloodawarded = true;
+        sendf(-1, 1, "ri6", gib ? SV_GIBDIED : SV_DIED, target->clientnum, actor->clientnum, actor->state.frags, gun, firstblood ? 1 : 0);
         if((suic || tk) && (m_htf || m_ktf) && targethasflag >= 0)
         {
             actor->state.flagscore--;
@@ -1962,6 +2006,7 @@ void serverdamage(client *target, client *actor, int damage, int gun, bool gib, 
         target->position.setsize(0);
         ts.state = CS_DEAD;
         ts.lastdeath = sg->gamemillis;
+        checklastmanstanding(target->team);
         if(!suic) mlog(ACLOG_INFO, "[%s] %s %s%s %s", actor->hostname, actor->name, valid_weapon(gun) ? killmessages[gib ? 1 : 0][gun] : "smurfed", tk ? " their teammate" : "", target->name);
         if(m_flags_ && targethasflag >= 0)
         {
@@ -2336,6 +2381,9 @@ void resetserver(const char *newname, int newmode, int newtime)
     sg->gamemillis = 0;
     sg->gamelimit = sg->minremain * 60000;
     sg->arenaround = sg->arenaroundstartmillis = 0;
+    sg->roundscores[0] = sg->roundscores[1] = 0;
+    sg->firstbloodawarded = false;
+    sg->lastmanannounced[0] = sg->lastmanannounced[1] = false;
 
     sg->interm = sg->nextsendscore = 0;
     sg->lastfillup = servmillis;
@@ -2989,6 +3037,9 @@ void welcomepacket(packetbuf &p, int n)
     putint(p, sendservermode(false));
     putint(p, SV_PAUSEMODE);
     putint(p, sg->sispaused);
+        putint(p, SV_ROUNDSCORE);
+        putint(p, sg->roundscores[0]);
+        putint(p, sg->roundscores[1]);
     const char *motd = scl.motd[0] ? scl.motd : serverinfomotd.getmsg();
     if(*motd)
     {
@@ -3028,7 +3079,7 @@ int checktype(int type, client *cl)
                         SV_CALLVOTESUC, SV_CALLVOTEERR, SV_VOTERESULT,
                         SV_SETTEAM, SV_TEAMDENY, SV_SERVERMODE, SV_IPLIST,
                         SV_SENDDEMOLIST, SV_SENDDEMO, SV_DEMOPLAYBACK,
-                        SV_CLIENT, SV_DEMOCHECKSUM, SV_PAUSEMODE };
+                         SV_CLIENT, SV_DEMOCHECKSUM, SV_PAUSEMODE, SV_ROUNDSCORE };
     // only allow edit messages in coop-edit mode
     static int edittypes[] = { SV_EDITENT, SV_EDITXY, SV_EDITARCH, SV_EDITBLOCK, SV_EDITD, SV_EDITE, SV_NEWMAP };
     if(cl)

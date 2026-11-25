@@ -442,7 +442,7 @@ const char *messagenames[SV_NUM] =
     "SV_CLIENT",
     "SV_EXTENSION",
     "SV_MAPIDENT", "SV_DEMOCHECKSUM", "SV_DEMOSIGNATURE",
-    "SV_PAUSEMODE"
+    "SV_PAUSEMODE", "SV_ROUNDSCORE", "SV_HUDMSG"
 };
 
 const char *entnames[] =

@@ -40,6 +40,48 @@ void drawradaricon(float x, float y, float s, int col, int row)
     }
 }
 
+void drawctfflagmarkers()
+{
+    if(!m_ctf) return;
+
+    static Texture *tex = NULL;
+    if(!tex) tex = textureload("packages/misc/radaricons.png", 3);
+    if(!tex || !tex->xs || !screenh) return;
+
+    float iconsize = float(tex->xs) * VIRTH / (4.0f * screenh);
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4ub(255, 255, 255, 255);
+
+    loopi(2)
+    {
+        flaginfo &f = flaginfos[i];
+        if(f.state == CTFF_IDLE) continue;
+
+        vec pos = f.state == CTFF_STOLEN && f.actor ? f.actor->o : f.pos;
+        vec flagpos = pos;
+        flagpos.z += 2.5f;
+
+        vec4 clip;
+        mvpmatrix.transform(flagpos, clip);
+        if(clip.w <= 0 || clip.z < -clip.w || clip.z > clip.w) continue;
+
+        float x = clip.x / clip.w, y = clip.y / clip.w;
+        if(x < -1 || x > 1 || y < -1 || y > 1) continue;
+
+        float sx = (x + 1) * VIRTW / 2, sy = (1 - y) * VIRTH / 2;
+        if(f.state == CTFF_INBASE)
+        {
+            drawradaricon(sx - iconsize/2, sy, iconsize, i, 3);
+            glEnable(GL_BLEND);
+        }
+        quad(tex->id, sx, sy - iconsize/2, iconsize, 3/4.0f, i/4.0f, 1/4.0f, 1/4.0f);
+    }
+
+    glEnable(GL_BLEND);
+}
+
 void drawctficon(float x, float y, float s, int col, int row, float ts, int alpha)
 {
     static Texture *ctftex = NULL, *htftex = NULL, *ktftex = NULL;
@@ -730,17 +772,15 @@ void drawradar_vicinity(playerent *p, int w, int h)
         int mapnamew = text_width(mapname);
         int mapnamex = centerpos.x - mapnamew/4;
         int mapnamey = centerpos.y + halfviewsize + 24;
-        string author;
-        const char *by = strstr(hdr.maptitle, " by ");
-        if(by && by[4]) copystring(author, by + 4);
-        else if(mapinfo_comment[0]) copystring(author, mapinfo_comment);
+        string modename;
+        copystring(modename, modestr(gamemode, modeacronyms > 0));
         glPushMatrix();
         glScalef(0.5f, 0.5f, 1.0f);
         draw_text(mapname, mapnamex*2, mapnamey*2, 255, 255, 255);
-        if(author[0])
+        if(modename[0])
         {
-            int authorw = text_width(author);
-            draw_text(author, (centerpos.x - authorw/4)*2, (mapnamey + FONTH/2 + 4)*2, 180, 180, 180);
+            int modew = text_width(modename);
+            draw_text(modename, (centerpos.x - modew/4)*2, (mapnamey + FONTH/2 + 4)*2, 180, 180, 180);
         }
         glPopMatrix();
     }
@@ -849,6 +889,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     }
 
     glEnable(GL_TEXTURE_2D);
+    drawctfflagmarkers();
 
     playerent *targetplayer = playerincrosshair();
     bool menu = menuvisible();
@@ -900,6 +941,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     extern gmenu *curmenu;
     if(!is_spect && !editmode && !watchingdemo && !command && curmenu == scoremenu) r_accuracy(commandh);
     if(!hideconsole) renderconsole();
+    renderkillfeed();
     formatstring(enginestateinfo)("%d %d %d %d %d", curfps, lod_factor(), nquads, curvert, xtraverts);
 
     string ltime, text;
@@ -1038,7 +1080,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
 		renderdoc(offsetx, VIRTH, max(commandh*2 - VIRTH, 0));
 	}
 
-    if(!hidespecthud && !menu && p->state==CS_DEAD && p->spectatemode<=SM_DEATHCAM)
+    if(!hidespecthud && !menu && player1->isspectating())
     {
         glLoadIdentity();
         glOrtho(0, VIRTW*3/2, VIRTH*3/2, 0, -1, 1);
@@ -1088,27 +1130,32 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     {
         glLoadIdentity();
         glOrtho(0, VIRTW*2, VIRTH*2, 0, -1, 1);
-        int virtposx = (VIRTW*2)/40;
-        int virtposy = (VIRTH*2)/10;
+        int right = VIRTW*2 - FONTH/2;
+        int modey = VIRTH*3/2 - FONTH*4;
         const char *specttext = "GHOST";
         if(player1->team == TEAM_SPECT) specttext = "GHOST";
         else if(player1->team == TEAM_CLA_SPECT) specttext = "[CLA]";
         else if(player1->team == TEAM_RVSF_SPECT) specttext = "[RVSF]";
-        draw_text(specttext, virtposx, virtposy*7);
+        draw_text(specttext, right - text_width(specttext), modey - FONTH*2);
 
         extern bool smoverviewflyforbidden();
-        int lastvalid = smoverviewflyforbidden() ? SM_FLY : SM_OVERVIEW;
-        int smprev = player1->spectatemode > SM_FOLLOW1ST ? (player1->spectatemode - 1) : lastvalid;
-        int smnext = player1->spectatemode < lastvalid ? (player1->spectatemode + 1) : SM_FOLLOW1ST;
-        int gtoffx = 250; // static offset /hoping/ to be longer than the longest(!font?) specttext
-        draw_textf("\fZ%s", virtposx + gtoffx, virtposy*7 - FONTH, ghoststrings[smprev]);
-        draw_textf("\fY%s", virtposx + gtoffx, virtposy*7, ghoststrings[player1->spectatemode]);
-        draw_textf("\fZ%s", virtposx + gtoffx, virtposy*7 + FONTH, ghoststrings[smnext]);
+        int firstmode = SM_FOLLOW1ST, lastmode = smoverviewflyforbidden() ? SM_FLY : SM_OVERVIEW;
+        int optiony = modey - FONTH;
+        loopi(lastmode - firstmode)
+        {
+            int mode = firstmode + i;
+            draw_textf(mode == player1->spectatemode ? "\fY%s" : "\fZ%s",
+                       right - text_width(ghoststrings[mode]), optiony + FONTH*i, ghoststrings[mode]);
+        }
 
         if(is_spect)
         {
-            defformatstring(name)("Player %s [cn:%d]", colorname(players[player1->followplayercn]), player1->followplayercn);
-            draw_text(name, virtposx, virtposy*8);
+            defformatstring(name)("Spectating %s", colorname(players[player1->followplayercn]), player1->followplayercn);
+            float scale = 1.5f;
+            glPushMatrix();
+            glScalef(scale, scale, 1.0f);
+            draw_text(name, int(VIRTW / scale - text_width(name) / 2), VIRTH/2 + int(FONTH * 2 / scale));
+            glPopMatrix();
         }
     }
 

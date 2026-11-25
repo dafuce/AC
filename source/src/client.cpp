@@ -3,6 +3,8 @@
 #include "cube.h"
 #include "bot/bot.h"
 
+extern void resetfragstreak();
+
 VAR(connected, 1, 0, 0);
 
 ENetHost *clienthost = NULL;
@@ -555,6 +557,7 @@ void gets2c()           // get updates from the server
             curpeer = connpeer;
             connpeer = NULL;
             connected = 1;
+            resetfragstreak();
             conoutf("connected to server");
             exechook(HOOK_SP_MP, "onConnect", "%d", -1);
             throttle();

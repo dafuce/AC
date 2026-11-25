@@ -4,6 +4,40 @@
 
 #define CONSPAD (FONTH/3)
 
+static const char *killfeedweaponfiles[NUMGUNS] =
+{
+    "knife", "pistol", "carbine", "shotgun", "subgun", "sniper", "AR", "grenades", "akimbo"
+};
+
+static Texture *killfeedweapons[NUMGUNS] = { NULL };
+static Texture *killfeedspecialicons[2] = { NULL, NULL };
+
+static Texture *killfeedicon(int gun, bool gib)
+{
+    if(!valid_weapon(gun)) return NULL;
+    if(gib && (gun == GUN_SNIPER || gun == GUN_SHOTGUN))
+    {
+        int special = gun == GUN_SNIPER ? 0 : 1;
+        if(!killfeedspecialicons[special])
+        {
+            const char *filename = special == 0 ? "headshot" : "shotgun_splatter";
+            defformatstring(pathname)("packages/misc/killfeed/png/%s.png", filename);
+            Texture *icon = textureload(pathname, 3, true, false);
+            if(!icon || icon == notexture) return NULL;
+            killfeedspecialicons[special] = icon;
+        }
+        return killfeedspecialicons[special];
+    }
+    if(!killfeedweapons[gun])
+    {
+        defformatstring(pathname)("packages/misc/killfeed/png/%s.png", killfeedweaponfiles[gun]);
+        Texture *icon = textureload(pathname, 3, true, false);
+        if(!icon || icon == notexture) return NULL;
+        killfeedweapons[gun] = icon;
+    }
+    return killfeedweapons[gun];
+}
+
 VARP(altconsize, 0, 0, 100);
 VARP(fullconsize, 0, 40, 100);
 VARP(consize, 0, 6, 100);
@@ -11,6 +45,7 @@ VARP(confade, 0, 20, 60);
 VARP(conalpha, 0, 255, 255);
 VAR(conopen, 1, 0, 0);
 VAR(numconlines, 0, 0, 1);
+VARP(killfeed, 0, 1, 1);
 
 struct console : consolebuffer<cline>
 {
@@ -80,11 +115,140 @@ struct console : consolebuffer<cline>
 };
 
 console con;
+extern int maxcon;
+struct killfeedentry : cline
+{
+    string actor, victim;
+    int gun;
+    bool teammate, gib, structured;
+
+    killfeedentry() : gun(-1), teammate(false), gib(false), structured(false)
+    {
+        actor[0] = victim[0] = '\0';
+    }
+};
+
+struct killfeedconsole : consolebuffer<killfeedentry>
+{
+    killfeedconsole() : consolebuffer<killfeedentry>(200) {}
+
+    void addline(const char *sf)
+    {
+        consolebuffer<killfeedentry>::addline(sf, totalmillis);
+    }
+
+    void addkill(const char *actor, const char *victim, int gun, bool teammate, bool gib)
+    {
+        killfeedentry &entry = consolebuffer<killfeedentry>::addline("", totalmillis);
+        encodeigraphs(entry.actor, actor, MAXSTRLEN);
+        encodeigraphs(entry.victim, victim, MAXSTRLEN);
+        entry.gun = gun;
+        entry.teammate = teammate;
+        entry.gib = gib;
+        entry.structured = true;
+    }
+
+    int entryheight(killfeedentry &entry, int width)
+    {
+        return FONTH;
+    }
+
+    void drawentry(killfeedentry &entry, int x, int y, int width)
+    {
+        if(!entry.structured)
+        {
+            draw_text(entry.line, x, y, 0xFF, 0xFF, 0xFF, conalpha, -1, width);
+            return;
+        }
+
+        string actor, victim;
+        formatstring(actor)("%s%s", entry.actor, "\f5");
+        copystring(victim, entry.victim);
+        draw_text(actor, x, y, 0xFF, 0xFF, 0xFF, conalpha);
+        x += text_width(actor) + FONTH/3;
+        Texture *icon = killfeedicon(entry.gun, entry.gib);
+        if(icon && icon->id && icon->ys > 0)
+        {
+            int iconwidth = FONTH*icon->xs/icon->ys;
+            glColor4ub(255, 255, 255, conalpha);
+            glBindTexture(GL_TEXTURE_2D, icon->id);
+            glBegin(GL_TRIANGLE_STRIP);
+            glTexCoord2f(0, 0); glVertex2f(x, y);
+            glTexCoord2f(1, 0); glVertex2f(x+iconwidth, y);
+            glTexCoord2f(0, 1); glVertex2f(x, y+FONTH);
+            glTexCoord2f(1, 1); glVertex2f(x+iconwidth, y+FONTH);
+            glEnd();
+            x += iconwidth;
+        }
+        else x += FONTH;
+        x += FONTH/3;
+        if(entry.teammate)
+        {
+            draw_text("teammate ", x, y, 0xFF, 0xFF, 0xFF, conalpha);
+            x += text_width("teammate ");
+        }
+        draw_text(victim, x, y, 0xFF, 0xFF, 0xFF, conalpha, -1, width - (x - (2*CONSPAD+FONTH/3)));
+    }
+
+    void render()
+    {
+        if(!killfeed || !consize) return;
+        int conwidth = VIRTW - 4*CONSPAD - 2*FONTH/3;
+        int conheight = min(FONTH*consize, VIRTH*2 - 2*CONSPAD - 2*FONTH/3);
+        int numl = conlines.length();
+        if(confade)
+        {
+            numl = 0;
+            loopvrev(conlines) if(totalmillis-conlines[i].millis < confade*1000) { numl = i+1; break; }
+        }
+
+        int y = 0;
+        loopi(numl)
+        {
+            int width, height;
+            height = entryheight(conlines[i], conwidth);
+            y += height;
+            if(y > conheight) { numl = i; break; }
+        }
+        y = VIRTH + conheight + FONTH*2;
+        loopi(numl)
+        {
+            int idx = numl-i-1;
+            killfeedentry &entry = conlines[idx];
+            drawentry(entry, 2*CONSPAD+FONTH/3, y, conwidth);
+            y += entryheight(entry, conwidth);
+        }
+    }
+};
+
+static killfeedconsole killfeedbuffer;
+
+void killfeedkill(const char *actor, const char *victim, int gun, bool teammate, bool gib)
+{
+    killfeedbuffer.addkill(actor, victim, gun, teammate, gib);
+}
 textinputbuffer cmdline;
 char *cmdaction = NULL, *cmdprompt = NULL;
 bool saycommandon = false, storeinputcommand = false;
 
-VARFP(maxcon, 10, 200, 1000, con.setmaxlines(maxcon));
+VARFP(maxcon, 10, 200, 1000, con.setmaxlines(maxcon); killfeedbuffer.setmaxlines(maxcon));
+
+void killfeedoutf(const char *s, ...)
+{
+    defvformatstring(sf, s, s);
+    killfeedbuffer.addline(sf);
+}
+
+void resetkillfeed()
+{
+    loopv(killfeedbuffer.conlines) delete[] killfeedbuffer.conlines[i].line;
+    killfeedbuffer.conlines.setsize(0);
+}
+
+void renderkillfeed()
+{
+    killfeedbuffer.render();
+}
 
 void setconskip(int *n) { con.setconskip(*n); }
 COMMANDN(conskip, setconskip, "i");

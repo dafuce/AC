@@ -130,12 +130,17 @@ struct color
 
 // console
 extern int conopen;
+extern int maxcon;
 extern stream *clientlogfile;
 extern vector<char> *bootclientlog;
 
 extern void keypress(int keycode, int scancode, bool isdown, SDL_Keymod mod = KMOD_NONE);
 extern int rendercommand(int x, int y, int w);
 extern void renderconsole();
+extern void renderkillfeed();
+extern void killfeedoutf(const char *s, ...) PRINTFARGS(1, 2);
+extern void killfeedkill(const char *actor, const char *victim, int gun, bool teammate, bool gib);
+extern void resetkillfeed();
 extern char *getcurcommand(int *pos);
 extern char *addreleaseaction(const char *s);
 extern void savehistory();

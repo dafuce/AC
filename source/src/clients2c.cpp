@@ -281,6 +281,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
         {
             case SV_SERVINFO:  // welcome message from the server
             {
+                resetkillfeed();
                 string tmp1, tmp2;
                 session_s *s = &session;
                 memset(s, 0, sizeof(session_s));
@@ -495,9 +496,24 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 int revision = getint(p);
                 srvgamesalt = getint(p);
                 localwrongmap = !changemapserv(text, mode, downloadable, revision);
+                resetkillfeed();
+                extern void resetroundscores();
+                resetroundscores();
                 if(m_arena && joining > 1 && !watchingdemo) deathstate(player1);
                 break;
             }
+
+            case SV_ROUNDSCORE:
+            {
+                extern int roundteamscores[2];
+                roundteamscores[0] = getint(p);
+                roundteamscores[1] = getint(p);
+                break;
+            }
+
+            case SV_HUDMSG:
+                hudonlyf("Last man standing!");
+                break;
 
             case SV_ITEMLIST:
             {
@@ -643,6 +659,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 if(m_arena && !localwrongmap)
                 {
                     if(curpeer) closemenu(NULL);
+                    resetkillfeed();
                     conoutf("new round starting... fight!");
                     hudeditf(HUDMSG_TIMER, "FIGHT!");
                     if(m_botmode) BotManager.RespawnBots();
@@ -740,10 +757,11 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             case SV_GIBDIED:
             case SV_DIED:
             {
-                int vcn = getint(p), acn = getint(p), frags = getint(p), gun = getint(p);
+                int vcn = getint(p), acn = getint(p), frags = getint(p), gun = getint(p), firstblood = getint(p);
                 playerent *victim = getclient(vcn), *actor = getclient(acn);
                 if(!actor) break;
                 if ( m_mp(gamemode) ) actor->frags = frags;
+                if(firstblood && actor == player1) hudonlyf("First blood");
                 if(!victim) break;
                 dokill(victim, actor, type==SV_GIBDIED, gun);
                 break;
@@ -1010,6 +1028,8 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 int acn = getint(p);
                 playerent *alive = getclient(acn);
                 conoutf("the round is over! next round in 5 seconds...");
+                if(m_teammode && alive && team_isactive(player1->team) && team_base(alive->team) == team_base(player1->team))
+                    audiomgr.playsound(S_KTFSCORE, SP_HIGHEST);
                 if(m_botmode && acn==-2) hudoutf("the bots have won the round!");
                 else if(acn==-1) hudoutf("everyone died!");
                 else if(m_teammode) hudoutf("team \f%c%s\f5 has won the round!", team_base(alive->team) ? '1' : '3', team_string(alive->team));
