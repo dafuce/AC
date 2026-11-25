@@ -972,7 +972,16 @@ bool CWaypointClass::WPIsReachable(vec from, vec to)
      // is the destination close enough?
      if (distance < REACHABLE_RANGE)
      {
-          if (IsVisible(from, to))
+           bool bVisible = IsVisible(from, to);
+           float flRise = to.z - from.z;
+           if (!bVisible && flRise > BOT_STEP_HEIGHT && flRise <= BOT_MAX_JUMP_UP)
+           {
+                vec apex((from.x + to.x) * 0.5f, (from.y + to.y) * 0.5f,
+                         from.z + BOT_MAX_JUMP_UP);
+                bVisible = IsVisible(from, apex) && IsVisible(apex, to);
+           }
+
+           if (bVisible)
           {
                if (UnderWater(from) && UnderWater(to))
                {
@@ -1008,7 +1017,8 @@ bool CWaypointClass::WPIsReachable(vec from, vec to)
 
                v_down.z = v_down.z - 100.0f;  // straight down
 
-               TraceLine(v_check, v_down, NULL, false, &tr);
+                TraceLine(v_check, v_down, NULL, false, &tr);
+                if (!tr.collided) return false;
 
                  // height from ground
                last_height = GetDistance(v_check, tr.end);
@@ -1025,13 +1035,14 @@ bool CWaypointClass::WPIsReachable(vec from, vec to)
                     v_down = v_check;
                     v_down.z = v_down.z - 100.0f;
 
-                    TraceLine(v_check, v_down, NULL, false, &tr);
+                     TraceLine(v_check, v_down, NULL, false, &tr);
+                     if (!tr.collided) return false;
 
                     curr_height = GetDistance(v_check, tr.end);
 
                     // is the difference in the last height and the current height
                     // higher that the jump height?
-                    if ((last_height - curr_height) >= JUMP_HEIGHT)
+                    if ((last_height - curr_height) > BOT_MAX_JUMP_UP)
                     {
                          // can't get there from here...
                          //conoutf("traces failed to to");
@@ -1204,7 +1215,7 @@ void CWaypointClass::CalcCost(node_s *pNode)
                vec from = to;
                to.z -= (JUMP_HEIGHT - 1.0f);
                TraceLine(from, to, NULL, false, &tr);
-               if (!tr.collided)
+                     if (!tr.collided)
                     flCost += 0.5f;
           }
 
@@ -1440,7 +1451,7 @@ bool CWaypointClass::CanPlaceNodeHere(const vec &from)
 
                if ((a >= (x-1)) && (a <= (x+1)) && (b >= (y-1)) && (b <= (y+1)))
                {
-                    if (!tr.collided || (to.z < (from.z-4.0f)))
+                if (!tr.collided)
                     {
                          return false;
                     }
@@ -1448,14 +1459,28 @@ bool CWaypointClass::CanPlaceNodeHere(const vec &from)
 
                to.z += 2.0f;
 
-               if (from.z < (to.z-JUMP_HEIGHT))
+                if ((to.z - from.z) > BOT_MAX_JUMP_UP)
                {
                     return false;
                }
 
-               TraceLine(from, to, NULL, false, &tr, true);
-               if (tr.collided)
-                    return false;
+                if ((to.z - from.z) <= BOT_STEP_HEIGHT)
+                {
+                     TraceLine(from, to, NULL, false, &tr, true);
+                     if (tr.collided)
+                          return false;
+                }
+                else
+                {
+                     vec jumpApex = from;
+                     jumpApex.z += BOT_MAX_JUMP_UP;
+                     TraceLine(from, jumpApex, NULL, false, &tr, true);
+                     if (tr.collided)
+                          return false;
+                     TraceLine(jumpApex, to, NULL, false, &tr, true);
+                     if (tr.collided)
+                          return false;
+                }
           }
      }
 
@@ -1517,17 +1542,22 @@ void CWaypointClass::ConnectFloodWP(node_s *pWP)
                     flDist = GetDistance(pWP->v_origin, pNode->Entry->v_origin);
                     if (flDist <= flRange)
                     {
-                         if (IsVisible(pWP->v_origin, pNode->Entry->v_origin, NULL, true))
+                          bool bCanGoToNode = WPIsReachable(pWP->v_origin, pNode->Entry->v_origin);
+                          bool bCanReturn = WPIsReachable(pNode->Entry->v_origin, pWP->v_origin);
+                          if (bCanGoToNode || bCanReturn)
                          {
-                              // Connect a with b
-                              pWP->ConnectedWPs.AddNode(pNode->Entry);
-                              pNode->Entry->ConnectedWPsWithMe.AddNode(pWP);
+                               if (bCanGoToNode)
+                               {
+                                    pWP->ConnectedWPs.AddNode(pNode->Entry);
+                                    pNode->Entry->ConnectedWPsWithMe.AddNode(pWP);
+                               }
+                               if (bCanReturn)
+                               {
+                                    pNode->Entry->ConnectedWPs.AddNode(pWP);
+                                    pWP->ConnectedWPsWithMe.AddNode(pNode->Entry);
+                               }
 
-                              // Connect b with a
-                              pNode->Entry->ConnectedWPs.AddNode(pWP);
-                              pWP->ConnectedWPsWithMe.AddNode(pNode->Entry);
-
-                              m_iFloodSize += (2 * sizeof(node_s *));
+                               m_iFloodSize += ((bCanGoToNode ? 1 : 0) + (bCanReturn ? 1 : 0)) * sizeof(node_s *);
                          }
                     }
 
@@ -2159,7 +2189,8 @@ bool CBot::HeadToWaypoint()
           vec from = m_pMyEnt->o;
           from.z -= (m_pMyEnt->eyeheight - 1.25f);
           float flEndDist;
-           if (m_pCurrentWaypoint->pNode->v_origin.z > m_pMyEnt->o.z + 0.75f && WPDist <= 6.0f)
+           float flWaypointRise = m_pCurrentWaypoint->pNode->v_origin.z - m_pMyEnt->o.z;
+           if (flWaypointRise > BOT_STEP_HEIGHT && flWaypointRise <= BOT_MAX_JUMP_UP && WPDist <= 8.0f)
                 m_pMyEnt->jumpnext = true;
           if (!IsVisible(from, FORWARD, 3.0f, false, &flEndDist) &&
               (GetDistance(from, m_pCurrentWaypoint->pNode->v_origin) > flEndDist))

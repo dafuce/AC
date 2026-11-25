@@ -423,24 +423,19 @@ bool CACBot::HeadToTargetEnt()
 
                 float flHeightDiff = o.z - m_pMyEnt->o.z;
                 bool bToHigh = false;
-                if (Get2DDistance(o) <= 2.0f)
+                float flHorizontalDist = Get2DDistance(o);
+                if (flHeightDiff > BOT_STEP_HEIGHT && flHeightDiff <= BOT_MAX_JUMP_UP && flHorizontalDist <= 8.0f)
                 {
-                    if (flHeightDiff >= 1.5f)
-                    {
-                        if (flHeightDiff <= JUMP_HEIGHT)
-                        {
+                        if (m_pMyEnt->onfloor)
+                            m_pMyEnt->jumpnext = true;
 #ifndef RELEASE_BUILD
                             char sz[64];
-                            sprintf(sz, "Ent z diff: %f", o.z-m_pMyEnt->o.z);
+                            sprintf(sz, "Ent z diff: %f", flHeightDiff);
                             condebug(sz);
 #endif
-                            // Jump if close to ent and the ent is high
-                            m_pMyEnt->jumpnext = true;
-                        }
-                        else
-                            bToHigh = true;
-                    }
                 }
+                else if (flHeightDiff > BOT_MAX_JUMP_UP)
+                    bToHigh = true;
 
                 if (!bToHigh)
                 {

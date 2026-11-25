@@ -2021,7 +2021,7 @@ int canspawn(client *c)   // beware: canspawn() doesn't check m_arena!
     bool failwait = false;
     bool failwild = false;
     if( c->type == ST_TCPIP ){
-        failwait = ( c->state.lastdeath > 0 ? sg->gamemillis - c->state.lastdeath : servmillis - c->connectmillis ) < (m_arena ? 0 : m_flags_ ? 5000 : 2000);
+        failwait = ( c->state.lastdeath > 0 ? sg->gamemillis - c->state.lastdeath : servmillis - c->connectmillis ) < (m_arena ? 0 : m_ctf ? 10000 : m_flags_ ? 5000 : 2000);
         // failwild: this one contains a number of aspects, it's a /wild/ conglomeration.
         if( totalclients > 3 ){
                 bool c1 = servmillis - c->connectmillis < 1000 + c->state.reconnections * 2000; // seems to delay respawn if you've reconnected too often

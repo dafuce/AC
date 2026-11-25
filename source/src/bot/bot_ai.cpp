@@ -1116,24 +1116,20 @@ void CBot::DoCombatNav()
             float flHeightDiff = v.z - m_pMyEnt->o.z;
             bool bToHigh = false;
 
-            // Check he height for this ent
-            if (Get2DDistance(v) <= 2.0f)
+            // Check the height of this entity
+            float flHorizontalDist = Get2DDistance(v);
+            if (flHeightDiff > BOT_STEP_HEIGHT && flHeightDiff <= BOT_MAX_JUMP_UP && flHorizontalDist <= 8.0f)
             {
-                if (flHeightDiff >= 1.5f)
-                {
-                    if (flHeightDiff <= JUMP_HEIGHT)
-                    {
+                if (m_pMyEnt->onfloor)
+                    m_pMyEnt->jumpnext = true;
 #ifndef RELEASE_BUILD
-                        char sz[64];
-                        sprintf(sz, "Ent z diff: %f", v.z-m_pMyEnt->o.z);
-                        condebug(sz);
+                char sz[64];
+                sprintf(sz, "Ent z diff: %f", flHeightDiff);
+                condebug(sz);
 #endif
-                        m_pMyEnt->jumpnext = true; // Jump if close to ent and the ent is high
-                    }
-                    else
-                        bToHigh = true;
-                }
             }
+            else if (flHeightDiff > BOT_MAX_JUMP_UP)
+                bToHigh = true;
 
             if (!bToHigh)
             {

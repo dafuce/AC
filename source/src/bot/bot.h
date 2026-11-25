@@ -59,6 +59,8 @@ inline void debugbeam(vec &s, vec &e) { /*particle_trail(1, 500, s, e);*/ }
 #endif
 
 #define JUMP_HEIGHT      4.0f // NOT accurate
+#define BOT_MAX_JUMP_UP  2.0f
+#define BOT_STEP_HEIGHT  1.26f
 
 #define FORWARD       (1<<1)
 #define BACKWARD      (1<<2)

@@ -646,7 +646,7 @@ void showrespawntimer()
         if(!arenaintermission) return;
         showhudtimer(5, arenaintermission, "FIGHT!", lastspawnattempt >= arenaintermission && lastmillis < lastspawnattempt+100);
     }
-    else if(player1->state==CS_DEAD && m_flags_ && (!player1->isspectating() || player1->spectatemode==SM_DEATHCAM))
+    else if(player1->state==CS_DEAD && m_flags_)
     {
         int millis = respawntime();
         int elapsed = lastmillis - player1->lastdeath;
@@ -997,6 +997,8 @@ static const char *killfeedname(playerent *d)
     return name[index];
 }
 
+static int fragstreak = 0;
+
 void dokill(playerent *pl, playerent *act, bool gib, int gun)
 {
     if(pl->state!=CS_ALIVE || intermission) return;
@@ -1014,11 +1016,26 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
     }
     else if(isteam(pl->team, act->team))
     {
-        outf("\f5%s was %s by teammate %s", pname, death, aname);
+        if(pl == player1)
+        {
+            conoutf("\f5%s was %s by teammate %s", pname, death, aname);
+            hudonlyf("You were killed by teammate %s", aname);
+        }
+        else outf("\f5%s was %s by teammate %s", pname, death, aname);
     }
     else
     {
-        outf("\f5%s was %s by %s", pname, death, aname);
+        if(pl == player1)
+        {
+            conoutf("\f5%s was %s by %s", pname, death, aname);
+            hudonlyf("You were killed by %s", aname);
+        }
+        else if(act == player1)
+        {
+            conoutf("\f5%s was %s by %s", pname, death, aname);
+            hudonlyf("You've killed %s", pname);
+        }
+        else outf("\f5%s was %s by %s", pname, death, aname);
     }
 
     if(pl == act || isteam(pl->team, act->team))
@@ -1027,6 +1044,15 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
         if(!m_mp(gamemode)) act->frags--;
     }
     else if(!m_mp(gamemode)) act->frags += ( gib && gun != GUN_GRENADE && gun != GUN_SHOTGUN) ? 2 : 1;
+
+    if(pl == player1)
+        fragstreak = 0;
+    else if(act == player1 && !isteam(pl->team, act->team))
+    {
+        fragstreak++;
+        if(fragstreak % 5 == 0)
+            hudonlyf("You're on a %d frag streak!", fragstreak);
+    }
 
     if(gib)
     {
