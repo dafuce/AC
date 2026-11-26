@@ -119,8 +119,8 @@ public:
      void Think(void);
      void Init(void);
      void Clear(void);
-     bool LoadWaypoints(void);
-     void SaveWaypoints(void);
+      bool LoadWaypoints(const char *fileName = NULL);
+      void SaveWaypoints(const char *fileName);
      bool LoadWPExpFile(void);
      void SaveWPExpFile(void);
      void SetMapName(const char *map) { strcpy(m_szMapName, map); };

@@ -18,6 +18,37 @@ VAR(xhairwpsel, 0, 1, 1);
 extern vector<block> sels;
 #define curselection (xhairwpsel && sels.length() ? vec(sels.last().x, sels.last().y, S(sels.last().x, sels.last().y)->floor+2.0f) : vec(player1->o.x, player1->o.y, player1->o.z))
 
+static bool ValidWaypointOrigin(const vec &origin)
+{
+     const float maxcoord = float(MAX_MAP_GRIDS * MAX_MAP_GRIDS);
+     return origin.x == origin.x && origin.y == origin.y && origin.z == origin.z &&
+            origin.x >= -maxcoord && origin.x <= maxcoord &&
+            origin.y >= -maxcoord && origin.y <= maxcoord &&
+            origin.z >= -maxcoord && origin.z <= maxcoord;
+}
+
+static short GetWaypointGridIndex(float coordinate)
+{
+     const float maxcoord = float(MAX_MAP_GRIDS * MAX_MAP_GRIDS);
+     if (!(coordinate == coordinate))
+          return 0;
+     if (coordinate < -maxcoord || coordinate > maxcoord)
+          return MAX_MAP_GRIDS - 1;
+
+     int index = int(coordinate / MAX_MAP_GRIDS);
+     if (index < 0)
+          index = -index;
+     return index >= MAX_MAP_GRIDS ? MAX_MAP_GRIDS - 1 : short(index);
+}
+
+static bool RejectWaypointLoad(CWaypointClass *waypoints, stream *file)
+{
+     waypoints->Init();
+     delete file;
+     conoutf("Error: Invalid or incomplete waypoint file");
+     return false;
+}
+
 // Waypoint class begin
 
 CWaypointClass::CWaypointClass(void) : m_bDrawWaypoints(false), m_bDrawWPPaths(true),
@@ -56,6 +87,13 @@ void CWaypointClass::Init()
      m_fPathDrawTime = 0.0;
      m_iWaypointCount = 0;
      m_vLastCreatedWP = g_vecZero;
+     m_bFlooding = false;
+     m_bFilteringNodes = false;
+     m_iFloodStartTime = 0;
+     m_iCurFloodX = 0;
+     m_iCurFloodY = 0;
+     m_iFloodSize = 0;
+     m_iFilteredNodes = 0;
 }
 
 void CWaypointClass::Clear()
@@ -80,7 +118,7 @@ void CWaypointClass::Clear()
 TLinkedList<node_s *>::node_s *testx;
 
 // returns true if waypoints succesfull loaded
-bool CWaypointClass::LoadWaypoints()
+bool CWaypointClass::LoadWaypoints(const char *fileName)
 {
      stream *bfp;
      char szWPFileName[64];
@@ -90,8 +128,20 @@ bool CWaypointClass::LoadWaypoints()
      int i, j, flags;
      vec from, to;
 
-     strcpy(szWPFileName, m_szMapName);
-     strcat(szWPFileName, ".wpt");
+      if (fileName && *m_szMapName && strcasecmp(fileName, m_szMapName) != 0)
+      {
+           conoutf("Waypoint file %s does not match the current map %s", fileName, m_szMapName);
+           return false;
+      }
+
+      if(!fileName) fileName = m_szMapName;
+      if(!*fileName || strlen(fileName) > sizeof(szWPFileName) - 5 ||
+         !validmapname(fileName))
+      {
+           conoutf("Invalid waypoint filename");
+           return false;
+      }
+      formatstring(szWPFileName)("%s.wpt", fileName);
 
      BotManager.MakeBotFileName(szWPFileName, "waypoints", NULL, filename);
 
@@ -102,7 +152,8 @@ bool CWaypointClass::LoadWaypoints()
      // if file exists, read the waypoint structure from it
      if (bfp != NULL)
      {
-          bfp->read(&header, sizeof(header));
+           if (bfp->read(&header, sizeof(header)) != sizeof(header))
+                return RejectWaypointLoad(this, bfp);
 
           header.szFileType[sizeof(header.szFileType)-1] = 0;
           if (strcmp(header.szFileType, "cube_bot") == 0)
@@ -111,6 +162,20 @@ bool CWaypointClass::LoadWaypoints()
 
                if (strcmp(header.szMapName, m_szMapName) == 0)
                {
+                     long fileSize = bfp->size();
+                     if (fileSize < long(sizeof(header)) || header.iWPCount < 0)
+                          return RejectWaypointLoad(this, bfp);
+
+                     if (header.iFileVersion == 1 &&
+                         (header.iWPCount > 1024 ||
+                          header.iWPCount > (fileSize - sizeof(header)) / sizeof(waypoint_version_1_s)))
+                          return RejectWaypointLoad(this, bfp);
+
+                     if (header.iFileVersion == 2 &&
+                         header.iWPCount > (fileSize - sizeof(header)) /
+                              (sizeof(vec) + sizeof(int) + 2 * sizeof(short)))
+                          return RejectWaypointLoad(this, bfp);
+
                     Init();  // remove any existing waypoints
 
                     // Check which waypoint file version this is, handle each of them different
@@ -121,10 +186,12 @@ bool CWaypointClass::LoadWaypoints()
                          waypoint_version_1_s WPs[1024];
                          int path_index;
 
-                         m_iWaypointCount = header.iWPCount;
+                          m_iWaypointCount = header.iWPCount;
                          for (i=0; i < header.iWPCount; i++)
                          {
-                              bfp->read(&WPs[i], sizeof(WPs[0]));
+                               if (bfp->read(&WPs[i], sizeof(WPs[0])) != sizeof(WPs[0]) ||
+                                   !ValidWaypointOrigin(WPs[i].v_origin))
+                                    return RejectWaypointLoad(this, bfp);
                               WPs[i].ConnectedWPs.Reset(); // We get garbage when we read this from
                                                            // a file, so just clear it
 
@@ -142,29 +209,27 @@ bool CWaypointClass::LoadWaypoints()
                          for (i=0; i < m_iWaypointCount; i++)
                          {
                               // read the number of paths from this node...
-                              bfp->read(&num, sizeof(num));
+                               if (bfp->read(&num, sizeof(num)) != sizeof(num) ||
+                                   num < 0 || num > header.iWPCount)
+                                    return RejectWaypointLoad(this, bfp);
 
                               // See which waypoint the current is
                               node_s *pCurrent = GetWaypointFromVec(WPs[i].v_origin);
 
                               if (!pCurrent)
-                              {
-                                   conoutf("Error: NULL path in waypoint file");
-                                   continue;
-                              }
+                                    return RejectWaypointLoad(this, bfp);
 
                               for (j=0; j < num; j++)
                               {
-                                   bfp->read(&path_index, sizeof(path_index));
+                                    if (bfp->read(&path_index, sizeof(path_index)) != sizeof(path_index) ||
+                                        path_index < 0 || path_index >= header.iWPCount)
+                                         return RejectWaypointLoad(this, bfp);
 
                                    // See which waypoint this is
                                    node_s *pTo = GetWaypointFromVec(WPs[path_index].v_origin);
 
                                    if (!pTo)
-                                   {
-                                        conoutf("Error: NULL path in waypoint file");
-                                        continue;
-                                   }
+                                         return RejectWaypointLoad(this, bfp);
 
                                    AddPath(pCurrent, pTo);
                               }
@@ -180,10 +245,12 @@ bool CWaypointClass::LoadWaypoints()
 
                          for (i=0; i < header.iWPCount; i++)
                          {
-                              bfp->read(&from, sizeof(from)); // Read origin
-                              bfp->read(&flags, sizeof(flags)); // Read waypoint flags
-                              bfp->read(&triggernr, sizeof(triggernr)); // Read trigger nr
-                              bfp->read(&yaw, sizeof(yaw)); // Read target yaw
+                              if (bfp->read(&from, sizeof(from)) != sizeof(from) ||
+                                  bfp->read(&flags, sizeof(flags)) != sizeof(flags) ||
+                                  bfp->read(&triggernr, sizeof(triggernr)) != sizeof(triggernr) ||
+                                  bfp->read(&yaw, sizeof(yaw)) != sizeof(yaw) ||
+                                  !ValidWaypointOrigin(from))
+                                   return RejectWaypointLoad(this, bfp);
 
                               node_s *pNode = new node_s(from, flags, triggernr, yaw);
 
@@ -201,8 +268,11 @@ bool CWaypointClass::LoadWaypoints()
                          for (i=0; i < header.iWPCount; i++)
                          {
                               // read the number of paths from this node...
-                              bfp->read(&num, sizeof(num));
-                              bfp->read(&from, sizeof(from));
+                               if (bfp->read(&num, sizeof(num)) != sizeof(num) ||
+                                   bfp->read(&from, sizeof(from)) != sizeof(from) ||
+                                   num < 0 || num > header.iWPCount ||
+                                   !ValidWaypointOrigin(from))
+                                    return RejectWaypointLoad(this, bfp);
 
                               if (!num)
                                    continue;
@@ -210,19 +280,17 @@ bool CWaypointClass::LoadWaypoints()
                               node_s *pCurrent = GetWaypointFromVec(from);
 
                               if (!pCurrent)
-                              {
-                                   conoutf("Error: NULL path in waypoint file");
-
-                                   for(j=0;j<num;j++) bfp->read(&to, sizeof(to)); // Read rest of block
-                                   continue;
-                              }
+                                    return RejectWaypointLoad(this, bfp);
 
                               for (j=0; j < num; j++)
                               {
-                                   bfp->read(&to, sizeof(to));
+                                    if (bfp->read(&to, sizeof(to)) != sizeof(to) ||
+                                        !ValidWaypointOrigin(to))
+                                         return RejectWaypointLoad(this, bfp);
                                    node_s *p = GetWaypointFromVec(to);
-                                   if (p)
-                                        AddPath(pCurrent, p);
+                                    if (!p)
+                                         return RejectWaypointLoad(this, bfp);
+                                    AddPath(pCurrent, p);
                               }
                          }
                     }
@@ -278,13 +346,23 @@ bool CWaypointClass::LoadWaypoints()
      return true;
 }
 
-void CWaypointClass::SaveWaypoints()
+void CWaypointClass::SaveWaypoints(const char *fileName)
 {
      char filename[256];
      char mapname[64];
      waypoint_header_s header;
+      int waypointCount = 0;
      short int num;
      TLinkedList<node_s *>::node_s *pPath;
+
+      loopi(MAX_MAP_GRIDS)
+      {
+           loopj(MAX_MAP_GRIDS)
+           {
+                for (TLinkedList<node_s *>::node_s *p = m_Waypoints[i][j].GetFirst(); p; p = p->next)
+                     waypointCount++;
+           }
+      }
 
      strcpy(header.szFileType, "cube_bot");
 
@@ -292,14 +370,19 @@ void CWaypointClass::SaveWaypoints()
 
      header.iFileFlags = 0;  // not currently used
 
-     header.iWPCount = m_iWaypointCount;
+      header.iWPCount = waypointCount;
 
      memset(header.szMapName, 0, sizeof(header.szMapName));
      strncpy(header.szMapName, m_szMapName, sizeof(header.szMapName)-1);
      header.szMapName[sizeof(header.szMapName)-1] = 0;
 
-     strcpy(mapname, m_szMapName);
-     strcat(mapname, ".wpt");
+      if(!fileName || !*fileName || strlen(fileName) > sizeof(mapname) - 5 ||
+         !validmapname(fileName))
+      {
+           conoutf("Invalid waypoint filename");
+           return;
+      }
+      formatstring(mapname)("%s.wpt", fileName);
 
      BotManager.MakeBotFileName(mapname, "waypoints", NULL, filename);
 
@@ -1162,8 +1245,11 @@ node_s *CWaypointClass::GetNearestTriggerWaypoint(vec v_src, float flRange)
 
 node_s *CWaypointClass::GetWaypointFromVec(const vec &v_src)
 {
-     static TLinkedList<node_s *>::node_s *pNode;
-     static short x, y;
+     if (!ValidWaypointOrigin(v_src))
+          return NULL;
+
+     TLinkedList<node_s *>::node_s *pNode;
+     short x, y;
 
      GetNodeIndexes(v_src, &x, &y);
 
@@ -1171,7 +1257,7 @@ node_s *CWaypointClass::GetWaypointFromVec(const vec &v_src)
 
      while(pNode)
      {
-          if (pNode->Entry->v_origin==v_src)
+          if (pNode->Entry && pNode->Entry->v_origin==v_src)
                return pNode->Entry;
 
           pNode = pNode->next;
@@ -1272,220 +1358,413 @@ void CWaypointClass::ReCalcCosts(void)
 
 #ifdef WP_FLOOD
 
+static vector<vec> floodseeds;
+static vector<vec> floodfrontier;
+static int floodcursor = 0;
+
+static bool samefloodseed(const vec &a, const vec &b)
+{
+     return fabs(a.x - b.x) < 0.6f && fabs(a.y - b.y) < 0.6f && fabs(a.z - b.z) < 1.0f;
+}
+
+static bool addfloodseed(const vec &o)
+{
+     loopv(floodseeds) if(samefloodseed(floodseeds[i], o)) return false;
+     floodseeds.add(o);
+     return true;
+}
+
+static bool resolvespawnseed(const entity &e, vec &seed)
+{
+     if(OUTBORD(e.x, e.y)) return false;
+
+     physent probe;
+     probe.type = ENT_BOT;
+     probe.state = CS_ALIVE;
+     probe.cancollide = true;
+     probe.radius = player1->radius;
+     probe.maxeyeheight = player1->maxeyeheight;
+     probe.eyeheight = probe.maxeyeheight*3.0f/4.0f;
+     probe.aboveeye = player1->aboveeye;
+     probe.o = vec(e.x, e.y, e.z ? e.z/float(ENTSCALE5) : GetCubeFloor(e.x, e.y) + probe.eyeheight + 0.2f);
+     if(collide(&probe, true)) return false;
+
+     seed = probe.o;
+     return true;
+}
+
+static void setupnavprobe(physent &probe, float eyeheight, float aboveeye)
+{
+     probe.type = ENT_BOT;
+     probe.state = CS_ALIVE;
+     probe.cancollide = true;
+     probe.radius = player1->radius;
+     probe.maxeyeheight = player1->maxeyeheight;
+     probe.eyeheight = eyeheight;
+     probe.aboveeye = aboveeye;
+}
+
+static bool navsupportat(vec &o, float eyeheight, float aboveeye)
+{
+     physent probe;
+     setupnavprobe(probe, eyeheight, aboveeye);
+     probe.o = o;
+     if(collide(&probe, true)) return false;
+     o = probe.o;
+     return true;
+}
+
+static bool navclearat(const vec &o, float eyeheight, float aboveeye)
+{
+     physent probe;
+     setupnavprobe(probe, eyeheight, aboveeye);
+     probe.o = o;
+     return !collide(&probe, false, 0, 0);
+}
+
+static bool navtraversable(const vec &from, const vec &to)
+{
+     float croucheye = player1->maxeyeheight*3.0f/4.0f;
+     float aboveeye = player1->aboveeye;
+     vec a = from, b = to;
+     if(!navsupportat(a, croucheye, aboveeye) || !navsupportat(b, croucheye, aboveeye)) return false;
+     if((b.z - a.z) > BOT_MAX_JUMP_UP + 0.2f) return false;
+
+     int steps = max(1, int(a.distxy(b) / max(player1->radius*0.7f, 0.35f)));
+     for(int i = 0; i <= steps; i++)
+     {
+          float t = i/float(steps);
+          vec pos = a;
+          vec delta = b;
+          delta.sub(a).mul(t);
+          pos.add(delta);
+           float expectedz = pos.z;
+          if(OUTBORDRAD(pos.x, pos.y, player1->radius)) return false;
+          if(!navsupportat(pos, croucheye, aboveeye)) return false;
+           if(fabs(pos.z - expectedz) > 1.26f) return false;
+
+          if(!navclearat(pos, croucheye, aboveeye)) return false;
+          if(!navclearat(vec(pos.x, pos.y, pos.z + BOT_MAX_JUMP_UP), player1->maxeyeheight, aboveeye)) return false;
+          if(!navclearat(vec(pos.x, pos.y, pos.z), player1->maxeyeheight, aboveeye)) return false;
+     }
+     return true;
+}
+
+static bool addfloodheight(vector<float> &heights, float h)
+{
+     loopv(heights) if(fabs(heights[i] - h) < 0.8f) return false;
+     heights.add(h);
+     return true;
+}
+
+static bool clipcontainsxy(const entity &e, float x, float y, float radius)
+{
+     switch(e.attr7 & 3)
+     {
+          default:
+               return (fabs(e.x - x) - (float(e.attr2) / ENTSCALE5 + radius) < 1e-5f) &&
+                      (fabs(e.y - y) - (float(e.attr3) / ENTSCALE5 + radius) < 1e-5f);
+
+          case 3:
+          {
+               const float sqrt2half = SQRT2 / 2.0f;
+               float rx = (e.x - x) * sqrt2half, ry = (e.y - y) * sqrt2half, rr = radius * SQRT2;
+               float a1 = fabs(rx - ry) - float(e.attr3) / ENTSCALE5 - rr;
+               float a2 = fabs(rx + ry) - float(e.attr2) / ENTSCALE5 - rr;
+               return a1 < 0 && a2 < 0;
+          }
+     }
+}
+
+static float clipbaseheight(const entity &e, float x, float y, float radius)
+{
+     float cz = float(S(e.x, e.y)->floor + float(e.attr1) / ENTSCALE10);
+     if(e.attr6) switch(e.attr7 & 3)
+     {
+          case 1: cz += (floor(0.5f + clamp(x - e.x + radius * (e.attr6 > 0 ? 1 : -1), -float(e.attr2) / ENTSCALE5, float(e.attr2) / ENTSCALE5))) * float(e.attr6) / (4 * ENTSCALE10); break;
+          case 2: cz += (floor(0.5f + clamp(y - e.y + radius * (e.attr6 > 0 ? 1 : -1), -float(e.attr3) / ENTSCALE5, float(e.attr3) / ENTSCALE5))) * float(e.attr6) / (4 * ENTSCALE10); break;
+     }
+     return cz;
+}
+
+static int floodspacing(const vec &o)
+{
+     loopv(ents)
+     {
+          entity &e = ents[i];
+          if((e.type == CLIP || e.type == PLCLIP) && clipcontainsxy(e, o.x, o.y, 4.0f)) return 4;
+     }
+     return 8;
+}
+
+static void collectsupportheights(int x, int y, vector<float> &heights)
+{
+     heights.setsize(0);
+     if(OUTBORD(x, y)) return;
+
+     sqr *s = S(x, y);
+     if(!SOLID(s)) addfloodheight(heights, GetCubeFloor(x, y) + 2.0f);
+
+     loopv(ents)
+     {
+          entity &e = ents[i];
+          if(e.type == CLIP || e.type == PLCLIP)
+          {
+                if(!clipcontainsxy(e, x, y, player1->radius)) continue;
+                float cz = clipbaseheight(e, x, y, player1->radius), ch = float(e.attr4) / ENTSCALE5;
+               addfloodheight(heights, cz + ch + 2.0f);
+          }
+          else if(e.type == MAPMODEL)
+          {
+               mapmodelinfo *mmi = getmminfo(e.attr2);
+               if(!mmi || !mmi->h) continue;
+               if(fabs(e.x - x) >= mmi->rad || fabs(e.y - y) >= mmi->rad) continue;
+               float mmz = float(S(e.x, e.y)->floor + mmi->zoff + float(e.attr3) / ENTSCALE5);
+               addfloodheight(heights, mmz + mmi->h + 2.0f);
+          }
+     }
+}
+
+static bool haspath(node_s *from, node_s *to)
+{
+     TLinkedList<node_s *>::node_s *p = from->ConnectedWPs.GetFirst();
+     while(p)
+     {
+          if(p->Entry == to) return true;
+          p = p->next;
+     }
+     return false;
+}
+
+static node_s *findnearbyfloodnode(CWaypointClass &wc, const vec &o)
+{
+     short i, j;
+     wc.GetNodeIndexes(o, &i, &j);
+     int minx = max(int(i) - 1, 0), maxx = min(int(i) + 1, MAX_MAP_GRIDS - 1);
+     int miny = max(int(j) - 1, 0), maxy = min(int(j) + 1, MAX_MAP_GRIDS - 1);
+     for(int x = minx; x <= maxx; x++) for(int y = miny; y <= maxy; y++)
+     {
+          TLinkedList<node_s *>::node_s *p = wc.m_Waypoints[x][y].GetFirst();
+          while(p)
+          {
+               if((p->Entry->iFlags & W_FL_FLOOD) && samefloodseed(p->Entry->v_origin, o)) return p->Entry;
+               p = p->next;
+          }
+     }
+     return NULL;
+}
+
+static node_s *addfloodnode(CWaypointClass &wc, const vec &o)
+{
+     if(findnearbyfloodnode(wc, o)) return NULL;
+     int flags = W_FL_FLOOD;
+     if(S((int)o.x, (int)o.y)->tag) flags |= W_FL_INTAG;
+
+     node_s *pWP = new node_s(o, flags, 0);
+     short i, j;
+     wc.GetNodeIndexes(o, &i, &j);
+     wc.m_Waypoints[i][j].PushNode(pWP);
+     BotManager.AddWaypoint(pWP);
+     return pWP;
+}
+
+static void removefloodnode(CWaypointClass &wc, node_s *pWP)
+{
+     if(!pWP) return;
+     wc.DeletePath(pWP);
+     BotManager.DelWaypoint(pWP);
+     short i, j;
+     wc.GetNodeIndexes(pWP->v_origin, &i, &j);
+     wc.m_Waypoints[i][j].DeleteEntry(pWP);
+     pWP->ConnectedWPs.DeleteAllNodes();
+     pWP->ConnectedWPsWithMe.DeleteAllNodes();
+     delete pWP;
+      wc.m_iWaypointCount--;
+}
+
 void CWaypointClass::StartFlood()
 {
      if (m_bFlooding) return;
 
      conoutf("Starting flood, this may take a while on large maps....");
+     Init();
      m_bFlooding = true;
+     m_bFilteringNodes = false;
      m_iFloodStartTime = SDL_GetTicks();
      m_iCurFloodX = m_iCurFloodY = MINBORD;
      m_iFloodSize = 0;
+     floodseeds.shrink(0);
+     floodfrontier.shrink(0);
+     floodcursor = 0;
+
+     loopv(ents)
+     {
+          entity &e = ents[i];
+          if(e.type != PLAYERSTART) continue;
+          vec seed;
+          if(resolvespawnseed(e, seed)) addfloodseed(seed);
+     }
+
+     if(!floodseeds.length())
+     {
+          conoutf("Flood aborted: no valid PLAYERSTART seed found");
+          m_bFlooding = false;
+          return;
+     }
+
+     loopv(floodseeds)
+     {
+          node_s *seed = addfloodnode(*this, floodseeds[i]);
+          if(seed)
+          {
+               m_iFloodSize += sizeof(node_s);
+               m_iWaypointCount++;
+               floodfrontier.add(seed->v_origin);
+          }
+     }
+
+     if(!floodfrontier.length())
+     {
+          conoutf("Flood aborted: no usable flood seed node could be created");
+          m_bFlooding = false;
+          return;
+     }
+
+     m_iCurFloodX = 0;
+     m_iCurFloodY = floodfrontier.length();
 }
 
 void CWaypointClass::FloodThink()
 {
      if (!m_bFlooding) return;
 
-     static int x, y, count;
-     count = 0;
-
-     if (!m_bFilteringNodes)
+     if(floodcursor >= floodfrontier.length())
      {
-          // loop through ALL cubes and check if we should add a waypoint here
-          for (x=m_iCurFloodX; x<(ssize-MINBORD); x+=4)
+          m_bFlooding = false;
+          m_bFilteringNodes = false;
+          loopi(MAX_MAP_GRIDS) loopj(MAX_MAP_GRIDS)
           {
-               if (count >= 3)
-               {
-                    AddScreenText("Flooding map with waypoints... %.2f %%",
-                                  ((float)x / float(ssize-MINBORD)) * 100.0f);
-                    m_iCurFloodX = x;
-                    return;
-               }
-
-               count++;
-
-               for (y=MINBORD; y<(ssize-MINBORD); y+=4)
-               {
-                    vec from(x, y, GetCubeFloor(x, y)+2.0f);
-                    bool bFound = CanPlaceNodeHere(from);
-
-                    if (!bFound)
-                    {
-                         for (int a=x-2;a<=(x+2);a++)
-                         {
-                              for (int b=y-2;b<=(y+2);b++)
-                              {
-                                   if (OUTBORD(a, b)) continue;
-                                   if ((a==x) && (b==y)) continue;
-                                   makevec(&from, a, b, GetCubeFloor(a, b) + 2.0f);
-                                   if (CanPlaceNodeHere(from))
-                                   {
-                                        bFound = true;
-                                        break;
-                                   }
-                              }
-
-                              if (bFound) break;
-                         }
-                    }
-
-                    if (!bFound) continue;
-
-                    // Add WP
-                    int flags = W_FL_FLOOD;
-                    if (S((int)from.x, (int)from.y)->tag) flags |= W_FL_INTAG;
-
-                    node_s *pWP = new node_s(from, flags, 0);
-
-                    short i, j;
-                    GetNodeIndexes(from, &i, &j);
-                    m_Waypoints[i][j].PushNode(pWP);
-                    BotManager.AddWaypoint(pWP);
-                    m_iFloodSize += sizeof(node_s);
-                    m_iWaypointCount++;
-
-                    // Connect with other nearby nodes
-                    ConnectFloodWP(pWP);
-               }
-          }
-     }
-
-     if (!m_bFilteringNodes)
-     {
-          m_bFilteringNodes = true;
-          m_iCurFloodX = m_iCurFloodY = 0;
-          m_iFilteredNodes = 0;
-     }
-
-     count = 0;
-
-     // Filter all nodes which aren't connected to any other nodes
-     for (x=m_iCurFloodX;x<MAX_MAP_GRIDS;x++)
-     {
-          if (count > 3)
-          {
-               AddScreenText("Filtering useless waypoints and");
-               AddScreenText("adding costs... %.2f %%", ((float)x / float(MAX_MAP_GRIDS)) * 100.0f);
-               m_iCurFloodX = x;
-               return;
-          }
-
-          count++;
-
-          for (y=0;y<MAX_MAP_GRIDS;y++)
-          {
-               TLinkedList<node_s *>::node_s *pNode = m_Waypoints[x][y].GetFirst(), *pTemp;
+               TLinkedList<node_s *>::node_s *pNode = m_Waypoints[i][j].GetFirst(), *pTemp;
                while(pNode)
                {
-                    if (pNode->Entry->ConnectedWPs.Empty() ||
-                         pNode->Entry->ConnectedWPsWithMe.Empty())
+                    if((pNode->Entry->iFlags & W_FL_FLOOD) &&
+                       (pNode->Entry->ConnectedWPs.Empty() || pNode->Entry->ConnectedWPsWithMe.Empty()))
                     {
-                          DeletePath(pNode->Entry);
-                         BotManager.DelWaypoint(pNode->Entry);
                          pTemp = pNode;
                          pNode = pNode->next;
-                         delete pTemp->Entry;
-                         m_Waypoints[x][y].DeleteNode(pTemp);
+                         removefloodnode(*this, pTemp->Entry);
                          m_iFilteredNodes++;
-                         m_iFloodSize -= sizeof(node_s);
-                         m_iWaypointCount--;
                          continue;
                     }
-                    else
-                         CalcCost(pNode->Entry);
+                    if(pNode->Entry->iFlags & W_FL_FLOOD) CalcCost(pNode->Entry);
                     pNode = pNode->next;
                }
           }
+
+          BotManager.PickNextTrigger();
+          m_iFloodSize += sizeof(m_Waypoints);
+          conoutf("Added %d wps in %d milliseconds", m_iWaypointCount, SDL_GetTicks()-m_iFloodStartTime);
+          conoutf("Filtered %d wps", m_iFilteredNodes);
+          BotManager.CalculateMaxAStarCount();
+          conoutf("Total size: %.2f Kb", float(m_iFloodSize)/1024.0f);
+          return;
      }
 
-     // Done with flooding
-     m_bFlooding = false;
-     m_bFilteringNodes = false;
+     const int EXPAND_BATCH = 16;
+     int expanded = 0;
+     while(floodcursor < floodfrontier.length() && expanded < EXPAND_BATCH)
+     {
+          vec from = floodfrontier[floodcursor++];
+          node_s *fromnode = findnearbyfloodnode(*this, from);
+          if(!fromnode) { expanded++; continue; }
 
-     //ReCalcCosts();
-     BotManager.PickNextTrigger();
+          int bx = int(from.x + 0.5f), by = int(from.y + 0.5f);
+           int spacing = floodspacing(from);
+          for(int dx = -1; dx <= 1; dx++) for(int dy = -1; dy <= 1; dy++)
+          {
+                int tx = bx + dx*spacing, ty = by + dy*spacing;
+               if(OUTBORD(tx, ty)) continue;
 
-     m_iFloodSize += sizeof(m_Waypoints);
-     conoutf("Added %d wps in %d milliseconds", m_iWaypointCount, SDL_GetTicks()-m_iFloodStartTime);
-     conoutf("Filtered %d wps", m_iFilteredNodes);
+               vector<float> heights;
+               collectsupportheights(tx, ty, heights);
+               loopv(heights)
+               {
+                    vec cand(tx, ty, heights[i]);
+                    if(samefloodseed(cand, from)) continue;
+                    if(findnearbyfloodnode(*this, cand)) continue;
+                    if(!CanPlaceNodeHere(cand)) continue;
 
-     BotManager.CalculateMaxAStarCount();
+                    bool bCanGo = navtraversable(from, cand);
+                    bool bCanReturn = navtraversable(cand, from);
+                    if(!bCanGo && !bCanReturn) continue;
 
-     conoutf("Total size: %.2f Kb", float(m_iFloodSize)/1024.0f);
+                    node_s *pWP = addfloodnode(*this, cand);
+                    if(!pWP) continue;
+                    m_iFloodSize += sizeof(node_s);
+                    m_iWaypointCount++;
+
+                    if(bCanGo && !haspath(fromnode, pWP))
+                    {
+                         AddPath(fromnode, pWP);
+                         m_iFloodSize += sizeof(node_s *);
+                    }
+                    if(bCanReturn && !haspath(pWP, fromnode))
+                    {
+                         AddPath(pWP, fromnode);
+                         m_iFloodSize += sizeof(node_s *);
+                    }
+
+                    ConnectFloodWP(pWP);
+                    if(pWP->ConnectedWPs.Empty() && pWP->ConnectedWPsWithMe.Empty())
+                    {
+                         removefloodnode(*this, pWP);
+                         continue;
+                    }
+
+                    floodfrontier.add(pWP->v_origin);
+               }
+          }
+          expanded++;
+     }
+
+     m_iCurFloodX = floodcursor;
+     m_iCurFloodY = floodfrontier.length();
+
+     AddScreenText("Flooding map with waypoints... %.2f %%",
+                   floodfrontier.length() ? (100.0f * float(floodcursor) / float(floodfrontier.length())) : 0.0f);
 }
 
 bool CWaypointClass::CanPlaceNodeHere(const vec &from)
 {
-     static short x, y, a, b;
-     static traceresult_s tr;
-     static vec to, v1, v2;
+     int x = int(from.x + 0.5f), y = int(from.y + 0.5f);
+     if(OUTBORDRAD(from.x, from.y, player1->radius)) return false;
+     if(findnearbyfloodnode(*this, from)) return false;
 
-     x = short(from.x);
-     y = short(from.y);
+     float croucheye = player1->maxeyeheight*3.0f/4.0f;
+     float aboveeye = player1->aboveeye;
+     vec onsurface = from;
+     if(!navsupportat(onsurface, croucheye, aboveeye)) return false;
+     if(fabs(onsurface.z - from.z) > BOT_MAX_JUMP_UP + aboveeye) return false;
 
-     sqr *s = S(x, y);
-     if (SOLID(s))
+     bool hasneighbour = false;
+     for(int a = x - 1; a <= x + 1 && !hasneighbour; a++) for(int b = y - 1; b <= y + 1 && !hasneighbour; b++)
      {
-          return false;
-     }
-
-     if (fabs((float)(s->ceil - s->floor)) < player1->radius)
-     {
-          return false;
-     }
-
-     if (GetNearestFloodWP(from, 2.0f, NULL)) return false;
-
-     for (a=(x-1);a<=(x+1);a++)
-     {
-          for (b=(y-1);b<=(y+1);b++)
+          if(a == x && b == y) continue;
+          if(OUTBORD(a, b)) continue;
+          vector<float> heights;
+          collectsupportheights(a, b, heights);
+          loopv(heights)
           {
-               if ((x==a) && (y==b)) continue;
-               if (OUTBORD(a, b)) return false;
-               makevec(&v1, a, b, from.z);
-               v2 = v1;
-               v2.z -= 1000.0f;
-
-               TraceLine(v1, v2, NULL, false, &tr, true);
-               to = tr.end;
-
-               if ((a >= (x-1)) && (a <= (x+1)) && (b >= (y-1)) && (b <= (y+1)))
+               vec to(a, b, heights[i]);
+               if(navtraversable(onsurface, to) || navtraversable(to, onsurface))
                {
-                if (!tr.collided)
-                    {
-                         return false;
-                    }
+                    hasneighbour = true;
+                    break;
                }
-
-               to.z += 2.0f;
-
-                if ((to.z - from.z) > BOT_MAX_JUMP_UP)
-               {
-                    return false;
-               }
-
-                if ((to.z - from.z) <= BOT_STEP_HEIGHT)
-                {
-                     TraceLine(from, to, NULL, false, &tr, true);
-                     if (tr.collided)
-                          return false;
-                }
-                else
-                {
-                     vec jumpApex = from;
-                     jumpApex.z += BOT_MAX_JUMP_UP;
-                     TraceLine(from, jumpApex, NULL, false, &tr, true);
-                     if (tr.collided)
-                          return false;
-                     TraceLine(jumpApex, to, NULL, false, &tr, true);
-                     if (tr.collided)
-                          return false;
-                }
           }
      }
 
-     return true;
+     return hasneighbour;
 }
 
 void CWaypointClass::ConnectFloodWP(node_s *pWP)
@@ -1543,16 +1822,16 @@ void CWaypointClass::ConnectFloodWP(node_s *pWP)
                     flDist = GetDistance(pWP->v_origin, pNode->Entry->v_origin);
                     if (flDist <= flRange)
                     {
-                          bool bCanGoToNode = WPIsReachable(pWP->v_origin, pNode->Entry->v_origin);
-                          bool bCanReturn = WPIsReachable(pNode->Entry->v_origin, pWP->v_origin);
+                          bool bCanGoToNode = navtraversable(pWP->v_origin, pNode->Entry->v_origin);
+                          bool bCanReturn = navtraversable(pNode->Entry->v_origin, pWP->v_origin);
                           if (bCanGoToNode || bCanReturn)
                          {
-                               if (bCanGoToNode)
+                               if (bCanGoToNode && !haspath(pWP, pNode->Entry))
                                {
                                     pWP->ConnectedWPs.AddNode(pNode->Entry);
                                     pNode->Entry->ConnectedWPsWithMe.AddNode(pWP);
                                }
-                               if (bCanReturn)
+                               if (bCanReturn && !haspath(pNode->Entry, pWP))
                                {
                                     pNode->Entry->ConnectedWPs.AddNode(pWP);
                                     pWP->ConnectedWPsWithMe.AddNode(pNode->Entry);
@@ -1608,7 +1887,8 @@ node_s *CWaypointClass::GetNearestFloodWP(vec v_origin, float flRange, node_s *p
                     flDist = GetDistance(v_origin, p->Entry->v_origin);
                     if ((flDist < flNearestDist) && (flDist <= flRange))
                     {
-                         if (IsVisible(v_origin, p->Entry->v_origin, NULL, SkipTags))
+                     if ((!SkipTags || IsVisible(v_origin, p->Entry->v_origin, NULL, true)) &&
+                         navtraversable(v_origin, p->Entry->v_origin))
                          {
                               pNearest = p->Entry;
                               flNearestDist = flDist;
@@ -1677,18 +1957,8 @@ node_s *CWaypointClass::GetNearestTriggerFloodWP(vec v_origin, float flRange)
 
 void CWaypointClass::GetNodeIndexes(const vec &v_origin, short *i, short *j)
 {
-     // Function code by cheesy and PMB
-     //*i = iabs((int)((int)(v_origin.x + (2*ssize)) / SECTOR_SIZE));
-     //*j = iabs((int)((int)(v_origin.y + (2*ssize)) / SECTOR_SIZE));
-     //*i = (int)((v_origin.x) / ssize * MAX_MAP_GRIDS);
-     //*j = (int)((v_origin.y) / ssize * MAX_MAP_GRIDS);
-     *i = iabs((int)((v_origin.x) / MAX_MAP_GRIDS));
-     *j = iabs((int)((v_origin.y) / MAX_MAP_GRIDS));
-
-     if (*i > MAX_MAP_GRIDS - 1)
-          *i = MAX_MAP_GRIDS - 1;
-     if (*j > MAX_MAP_GRIDS - 1)
-          *j = MAX_MAP_GRIDS - 1;
+     *i = GetWaypointGridIndex(v_origin.x);
+     *j = GetWaypointGridIndex(v_origin.y);
 }
 
 #endif // WP_FLOOD
@@ -1727,19 +1997,19 @@ void wpvisible(int *on)
 
 COMMAND(wpvisible, "i");
 
-void wpsave(void)
+void wpsave(char *fileName)
 {
-     WaypointClass.SaveWaypoints();
+     WaypointClass.SaveWaypoints(fileName);
 }
 
-COMMAND(wpsave, "");
+COMMAND(wpsave, "s");
 
-void wpload(void)
+void wpload(char *fileName)
 {
-     WaypointClass.LoadWaypoints();
+     WaypointClass.LoadWaypoints(fileName);
 }
 
-COMMAND(wpload, "");
+COMMAND(wpload, "s");
 
 void wpclear(void)
 {
@@ -2978,7 +3248,7 @@ waypoint_s *CBot::GetNearestFloodWP(vec v_origin, float flRange)
                     flDist = GetDistance(v_origin, p->Entry->pNode->v_origin);
                     if ((flDist < flNearestDist) && (flDist <= flRange))
                     {
-                         if (::IsVisible(v_origin, p->Entry->pNode->v_origin, NULL))
+                         if (navtraversable(v_origin, p->Entry->pNode->v_origin))
                          {
                               pNearest = p->Entry;
                               flNearestDist = flDist;
