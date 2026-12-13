@@ -974,6 +974,7 @@ extern void renderdocmenu(void *menu, bool init);
 extern void toggledoc();
 extern void scrolldoc(int i);
 extern const char *docgetdesc(const char *name);
+extern const char *docgetsection(const char *name);
 #endif
 
 // protocol [client and server]

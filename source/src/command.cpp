@@ -526,6 +526,7 @@ char *executeret(const char *p)                 // all evaluation happens here, 
             if(!isdigit(*c) && ((*c!='+' && *c!='-' && *c!='.') || !isdigit(c[1])))
             {
                 conoutf("unknown command: %s", c);
+                if(execcontext == IEXC_PROMPT) conoutf("Try typing /help");
                 scripterr();
                 FLAGMAPCONFIGERR(LWW_SCRIPTERR * 4);
             }
@@ -1499,6 +1500,63 @@ COMMANDF(rnd, "i", (int *a) { intret(*a>0 ? rnd(*a) : 0); });
 COMMANDF(escape, "s", (const char *s) { result(escapestring(s));});
 
 int sortident(ident **a, ident **b) { return strcasecmp((*a)->name, (*b)->name); }
+
+void collecthelpcommands(vector<ident *> &commands)
+{
+    enumerate(*idents, ident, id,
+    {
+        if(id.type == ID_COMMAND)
+        {
+            if(strchr(id.sig, 'd')) continue;
+        }
+        else if(id.type != ID_ALIAS || !id.isconst || id.istemp) continue;
+        const char *description = docgetdesc(id.name);
+        if(description && strstr(description, "must be bound to a key")) continue;
+        const char *section = docgetsection(id.name);
+        bool gameplayorserver = section && (!strcmp(section, "Gameplay") || !strcmp(section, "Server commands"));
+        bool botwaypoint = section && !strcmp(section, "Bot mode") &&
+            (strstr(id.name, "wp") || strstr(id.name, "waypoint") || strstr(id.name, "path1way") || strstr(id.name, "path2way"));
+        if(gameplayorserver || botwaypoint) commands.add(&id);
+    });
+}
+
+void displayhelpcommands(vector<ident *> &commands, int page)
+{
+    static const int pagesize = 20;
+    commands.sort(sortident);
+    int total = commands.length(), start = (page - 1) * pagesize;
+    int end = min(start + pagesize, total);
+    int pages = (total + pagesize - 1) / pagesize;
+    conoutf("commands %d-%d (page %d of %d pages available):", start + 1, end, page, pages);
+    for(int i = start; i < end; i++) conoutf("%s", commands[i]->name);
+    if(page < pages) conoutf("type /help %d to show commands %d-%d (page %d of %d pages available)", page + 1, start + pagesize + 1, min(start + pagesize * 2, total), page + 1, pages);
+}
+
+void help(char *pagearg)
+{
+    static const int pagesize = 20;
+    vector<ident *> commands;
+    collecthelpcommands(commands);
+    int pages = max(1, (commands.length() + pagesize - 1) / pagesize), page = 1;
+    if(pagearg && *pagearg)
+    {
+        page = 0;
+        for(const char *p = pagearg; *p; p++)
+        {
+            if(*p < '0' || *p > '9') { conoutf("usage: /help [page]"); return; }
+            int digit = *p - '0';
+            if(page > pages / 10 || (page == pages / 10 && digit > pages % 10))
+            {
+                page = pages + 1;
+                break;
+            }
+            page = page * 10 + digit;
+        }
+    }
+    if(page < 1 || page > pages) { conoutf("page must be between 1 and %d", pages); return; }
+    displayhelpcommands(commands, page);
+}
+COMMAND(help, "s");
 
 void enumalias(char *prefix)
 {

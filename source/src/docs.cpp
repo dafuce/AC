@@ -148,6 +148,14 @@ const char *docgetdesc(const char *name)
     return id ? id->desc : NULL;
 }
 
+const char *docgetsection(const char *name)
+{
+    docident *id = docidents.access(name);
+    if(!id) return NULL;
+    loopv(sections) loopvj(sections[i].sidents) if(sections[i].sidents[j] == id) return sections[i].name;
+    return NULL;
+}
+
 char *cvecstr(vector<char *> &cvec, const char *substr, int *rline = NULL)
 {
     char *r = NULL;
