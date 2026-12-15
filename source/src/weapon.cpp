@@ -51,7 +51,17 @@ void checkweaponswitch()
 
 void selectweapon(weapon *w)
 {
-    if(!w || !player1->weaponsel->deselectable() || ispaused || intermission) return;
+    if(!w || ispaused || intermission) return;
+    weapon *current = player1->weaponsel;
+    if(current->reloading)
+    {
+        if(lastmillis < current->reloading + current->info.reloadtime)
+        {
+            if(current->cancelreload()) addmsg(SV_RELOADCANCEL, "ri2", lastmillis, current->type);
+        }
+        else current->reloading = current->reloadbullets = 0;
+    }
+    if(!current->deselectable()) return;
     if(w->selectable())
     {
         if(player1->attacking && player1->state == CS_ALIVE) attack(false);
@@ -80,8 +90,6 @@ void shiftweapon(int *s)
 {
     if(keypressed && player1->state == CS_ALIVE && !ispaused)
     {
-        if(!player1->weaponsel->deselectable()) return;
-
         weapon *curweapon = player1->weaponsel;
         weapon *akimbo = player1->weapons[GUN_AKIMBO];
 
@@ -167,7 +175,7 @@ COMMANDF(magreserve, "s", (char *ws)
 
 void tryreload(playerent *p)
 {
-    if(!p || p->state!=CS_ALIVE || ispaused || p->weaponsel->reloading || p->weaponchanging) return;
+    if(!p || p->state!=CS_ALIVE || ispaused || (p->weaponsel->reloading && lastmillis < p->weaponsel->reloading + p->weaponsel->info.reloadtime) || p->weaponchanging) return;
     p->weaponsel->reload(false);
 }
 
@@ -933,7 +941,7 @@ COMMAND(accuracyreset, "");
 // weapon
 
 weapon::weapon(class playerent *owner, int type) : type(type), owner(owner), info(guns[type]),
-    ammo(owner->ammo[type]), mag(owner->mag[type]), gunwait(owner->gunwait[type]), reloading(0)
+    ammo(owner->ammo[type]), mag(owner->mag[type]), gunwait(owner->gunwait[type]), reloading(0), reloadbullets(0)
 {
 }
 
@@ -975,6 +983,7 @@ bool weapon::reload(bool autoreloaded)
     int numbullets = min(info.magsize - mag, ammo);
     mag += numbullets;
     ammo -= numbullets;
+    reloadbullets = numbullets;
 
     bool local = (player1 == owner);
     if(info.reload != S_NULL) audiomgr.playsound(info.reload, owner, local ? SP_HIGH : SP_NORMAL);
@@ -983,6 +992,20 @@ bool weapon::reload(bool autoreloaded)
         addmsg(SV_RELOAD, "ri2", lastmillis, owner->weaponsel->type);
         exechook(HOOK_SP, "onReload", "%d", (int)autoreloaded);
     }
+    return true;
+}
+
+bool weapon::cancelreload()
+{
+    if(!reloadbullets) return false;
+    physentreference ref(owner);
+    location *reloadsound = audiomgr.locations.find(info.reload, &ref, gamesounds);
+    if(reloadsound) reloadsound->drop();
+    updatelastaction(owner);
+    mag -= reloadbullets;
+    ammo += reloadbullets;
+    gunwait = max(gunwait - info.reloadtime, 0);
+    reloading = reloadbullets = 0;
     return true;
 }
 
@@ -1059,6 +1082,7 @@ void weapon::renderhudmodel(int lastaction, int index)
 void weapon::updatetimers(int millis)
 {
     if(gunwait) gunwait = max(gunwait - (millis-owner->lastaction), 0);
+    if(reloading && millis >= reloading + info.reloadtime) reloading = 0;
 }
 
 void weapon::onselecting(bool sound)
@@ -1077,7 +1101,7 @@ void weapon::renderaimhelp(bool teamwarning)
 int weapon::dynspread() { return info.spread; }
 float weapon::dynrecoil() { return info.recoil; }
 bool weapon::selectable() { return this != owner->weaponsel && owner->state == CS_ALIVE && !owner->weaponchanging; }
-bool weapon::deselectable() { return !reloading; }
+bool weapon::deselectable() { return !reloading || lastmillis >= reloading + info.reloadtime; }
 
 void weapon::equipplayer(playerent *pl)
 {
@@ -1378,7 +1402,7 @@ bool gun::attack(vec &targ)
 {
     int attackmillis = lastmillis-owner->lastaction - gunwait;
     if(attackmillis<0) return false;
-    gunwait = reloading = 0;
+    gunwait = reloading = reloadbullets = 0;
 
     if(!owner->attacking)
     {
@@ -1621,7 +1645,7 @@ bool knife::attack(vec &targ)
 {
     int attackmillis = lastmillis-owner->lastaction - gunwait;
     if(attackmillis<0) return false;
-    gunwait = reloading = 0;
+    gunwait = reloading = reloadbullets = 0;
 
     if(!owner->attacking) return false;
 

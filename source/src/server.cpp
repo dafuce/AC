@@ -3805,6 +3805,15 @@ void process(ENetPacket *packet, int sender, int chan)
                 break;
             }
 
+            case SV_RELOADCANCEL:
+            {
+                gameevent &reloadcancel = cl->addevent();
+                reloadcancel.type = GE_RELOADCANCEL;
+                seteventmillis(reloadcancel.reloadcancel);
+                reloadcancel.reloadcancel.gun = getint(p);
+                break;
+            }
+
             case SV_PING:
                 sendf(sender, 1, "ii", SV_PONG, getint(p));
                 break;

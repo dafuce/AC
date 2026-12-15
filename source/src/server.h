@@ -8,7 +8,7 @@
 
 #define valid_flag(f) (f >= 0 && f < 2)
 
-enum { GE_NONE = 0, GE_SHOT, GE_EXPLODE, GE_HIT, GE_AKIMBO, GE_RELOAD, GE_SUICIDE, GE_PICKUP };
+enum { GE_NONE = 0, GE_SHOT, GE_EXPLODE, GE_HIT, GE_AKIMBO, GE_RELOAD, GE_RELOADCANCEL, GE_SUICIDE, GE_PICKUP };
 enum { ST_EMPTY, ST_LOCAL, ST_TCPIP };
 
 extern int servmillis;
@@ -66,6 +66,13 @@ struct reloadevent
     int gun;
 };
 
+struct reloadcancelevent
+{
+    int type;
+    int millis, id;
+    int gun;
+};
+
 union gameevent
 {
     int type;
@@ -76,6 +83,7 @@ union gameevent
     pickupevent pickup;
     akimboevent akimbo;
     reloadevent reload;
+    reloadcancelevent reloadcancel;
 };
 
 template <int N>
@@ -116,11 +124,15 @@ struct clientstate : playerstate
     int lastshot;
     projectilestate<8> grenades;
     int akimbomillis;
+    int reloadbullets[NUMGUNS], reloadmillis[NUMGUNS];
     bool scoped;
     int flagscore, frags, teamkills, deaths, shotdamage, damage, events, lastdisc, reconnections;
     int suicides, friendlyfire, enemyfire, goodflags, antiflags; // match only vita replacement
 
-    clientstate() : state(CS_DEAD) {}
+    clientstate() : state(CS_DEAD)
+    {
+        loopi(NUMGUNS) reloadbullets[i] = reloadmillis[i] = 0;
+    }
 
     bool isalive(int gamemillis)
     {
@@ -143,6 +155,7 @@ struct clientstate : playerstate
         scoped = forced = false;
         flagscore = frags = teamkills = deaths = shotdamage = damage = events = lastdisc = reconnections = 0;
         lastdeath = lastclaction = 0;
+        loopi(NUMGUNS) reloadbullets[i] = reloadmillis[i] = 0;
         suicides = friendlyfire = enemyfire = goodflags = antiflags = 0;
         respawn();
     }
@@ -442,7 +455,7 @@ const char *messagenames[SV_NUM] =
     "SV_CLIENT",
     "SV_EXTENSION",
     "SV_MAPIDENT", "SV_DEMOCHECKSUM", "SV_DEMOSIGNATURE",
-    "SV_PAUSEMODE", "SV_ROUNDSCORE", "SV_HUDMSG"
+    "SV_PAUSEMODE", "SV_ROUNDSCORE", "SV_HUDMSG", "SV_RELOADCANCEL"
 };
 
 const char *entnames[] =

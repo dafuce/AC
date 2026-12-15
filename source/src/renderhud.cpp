@@ -130,6 +130,7 @@ VARP(hideeditinfopanel, 0, 0, 1);
 VARP(hidevote, 0, 0, 2);
 VARP(hidehudmsgs, 0, 0, 1);
 VARP(hidehudequipment, 0, 0, 1);
+VARP(hidereloadindicator, 0, 0, 1);
 VARP(hideconsole, 0, 0, 1);
 VARP(hidespecthud, 0, 0, 1);
 VAR(showmap, 0, 0, 1);
@@ -894,11 +895,38 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     playerent *targetplayer = playerincrosshair();
     bool menu = menuvisible();
     bool command = getcurcommand(NULL) ? true : false;
-    bool reloading = lastmillis < p->weaponsel->reloading + p->weaponsel->info.reloadtime;
+    bool reloading = p->weaponsel->reloading && lastmillis < p->weaponsel->reloading + p->weaponsel->info.reloadtime;
     if(p->state==CS_ALIVE || p->state==CS_EDITING)
     {
         bool drawteamwarning = crosshairteamsign && targetplayer && isteam(targetplayer->team, p->team) && targetplayer->state==CS_ALIVE;
         if(!reloading) p->weaponsel->renderaimhelp(drawteamwarning);
+        if(!hidereloadindicator && p == player1 && p->state == CS_ALIVE && p->weaponsel->type != GUN_GRENADE && p->weaponsel->type != GUN_KNIFE)
+        {
+            int mag = p->weaponsel->mag;
+            if(reloading) mag = max(mag - p->weaponsel->reloadbullets, 0);
+
+            const char *message = NULL;
+            int r = 255, g = 0, b = 0;
+            bool noammo = !p->weaponsel->mag && !p->weaponsel->ammo;
+            if(noammo) message = "No ammo";
+            else if(!mag && (reloading || p->weaponsel->ammo > 0)) message = "Reload";
+            else if(mag > 0 && p->weaponsel->ammo > 0 && mag * 5 <= p->weaponsel->info.magsize)
+            {
+                message = "Reload";
+                g = b = 255;
+            }
+
+            if(message)
+            {
+                int width = text_width(message);
+                int alpha = noammo ? 255 : int((sinf(lastmillis / 100.0f) + 1.0f) * 127.5f);
+                glPushMatrix();
+                glTranslatef(VIRTW/2, VIRTH/2 + crosshairsize + 4, 0);
+                glScalef(0.8f, 0.8f, 1.0f);
+                draw_text(message, -width/2, 0, r, g, b, alpha);
+                glPopMatrix();
+            }
+        }
         if(!editmode && !showmap) drawktfindicator(p);
     }
     if(p == player1) drawhitmarker();

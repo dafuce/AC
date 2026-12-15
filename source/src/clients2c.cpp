@@ -693,6 +693,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                     s->weapons[gun]->gunwait = s->weapons[gun]->info.attackdelay;
                     s->weapons[gun]->attackfx(from, to, -1);
                     s->weapons[gun]->reloading = 0;
+                    s->weapons[gun]->reloadbullets = 0;
                 }
                 s->pstatshots[gun]++; //NEW
                 break;
@@ -712,8 +713,19 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 {
                     d->weapons[GUN_GRENADE]->attackfx(from, vel, nademillis);
                     d->weapons[GUN_GRENADE]->reloading = 0;
+                    d->weapons[GUN_GRENADE]->reloadbullets = 0;
                 }
                 if(d!=player1) d->pstatshots[GUN_GRENADE]++; //NEW
+                break;
+            }
+
+            case SV_RELOADCANCEL:
+            {
+                int cn = getint(p), gun = getint(p);
+                if(!valid_weapon(gun)) break;
+
+                playerent *p = getclient(cn);
+                if(p && p->weapons[gun]) p->weapons[gun]->cancelreload();
                 break;
             }
 

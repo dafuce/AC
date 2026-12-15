@@ -135,6 +135,8 @@ void processevent(client *c, reloadevent &e)
 
     gs.mag[e.gun] += numbullets;
     gs.ammo[e.gun] -= numbullets;
+    gs.reloadbullets[e.gun] = numbullets;
+    gs.reloadmillis[e.gun] = e.millis;
 
     int wait = e.millis - gs.lastshot;
     sendf(-1, 1, "ri3", SV_RELOAD, c->clientnum, e.gun);
@@ -145,6 +147,19 @@ void processevent(client *c, reloadevent &e)
         gs.lastshot = e.millis;
         gs.gunwait[e.gun] += reloadtime(e.gun);
     }
+}
+
+void processevent(client *c, reloadcancelevent &e)
+{
+    clientstate &gs = c->state;
+    if(!valid_weapon(e.gun) || !gs.reloadbullets[e.gun] || e.millis < gs.reloadmillis[e.gun] || e.millis >= gs.reloadmillis[e.gun] + reloadtime(e.gun)) return;
+
+    int numbullets = min(gs.reloadbullets[e.gun], gs.mag[e.gun]);
+    gs.mag[e.gun] -= numbullets;
+    gs.ammo[e.gun] += numbullets;
+    gs.gunwait[e.gun] = max(gs.gunwait[e.gun] - reloadtime(e.gun), 0);
+    gs.reloadbullets[e.gun] = gs.reloadmillis[e.gun] = 0;
+    sendf(-1, 1, "ri3", SV_RELOADCANCEL, c->clientnum, e.gun);
 }
 
 void processevent(client *c, akimboevent &e)
@@ -183,6 +198,7 @@ void processevents()
                 case GE_EXPLODE: processevent(c, e.explode); break;
                 case GE_AKIMBO: processevent(c, e.akimbo); break;
                 case GE_RELOAD: processevent(c, e.reload); break;
+                case GE_RELOADCANCEL: processevent(c, e.reloadcancel); break;
                 // untimed events
                 case GE_SUICIDE: processevent(c, e.suicide); break;
                 case GE_PICKUP: processevent(c, e.pickup); break;

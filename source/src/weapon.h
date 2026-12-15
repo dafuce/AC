@@ -17,13 +17,14 @@ struct weapon
     int &ammo, &mag, &gunwait, shots;
     virtual int dynspread();
     virtual float dynrecoil();
-    int reloading, lastaction;
+    int reloading, reloadbullets, lastaction;
 
     virtual bool attack(vec &targ) = 0;
     virtual void attackfx(const vec &from, const vec &to, int millis) = 0;
     virtual void attackphysics(vec &from, vec &to);
     virtual void attacksound();
     virtual bool reload(bool autoreloaded);
+    bool cancelreload();
     virtual void reset() {}
     virtual bool busy() { return false; }
 
