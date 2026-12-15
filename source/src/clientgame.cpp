@@ -435,6 +435,8 @@ COMMANDF(getmode, "i", (int *acr) { result(modestr(gamemode, *acr != 0)); });
 
 void deathstate(playerent *pl)
 {
+    if(pl==player1) resetquickactions();
+    pl->deathpos = pl->o;
     pl->state = CS_DEAD;
     pl->spectatemode = SM_DEATHCAM;
     pl->lastdeath = pl->lastpain = lastmillis;
@@ -457,6 +459,7 @@ void deathstate(playerent *pl)
 
 void spawnstate(playerent *d)              // reset player state not persistent accross spawns
 {
+    if(d==player1) resetquickactions();
     d->respawn();
     d->spawnstate(gamemode);
     if(d==player1)
@@ -868,6 +871,7 @@ void findplayerstart(playerent *d, bool mapcenter, int arenaspawn)
 
 void spawnplayer(playerent *d)
 {
+    if(d==player1) resetquickactions();
     d->respawn();
     d->spawnstate(gamemode);
     d->state = (d==player1 && editmode) ? CS_EDITING : CS_ALIVE;
@@ -1100,7 +1104,7 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
     if(pl == act || isteam(pl->team, act->team))
     {
         if(pl != act) act->tks++;
-        if(!m_mp(gamemode)) act->frags--;
+        if(pl != act && !m_mp(gamemode)) act->frags--;
     }
     else if(!m_mp(gamemode)) act->frags += ( gib && gun != GUN_GRENADE && gun != GUN_SHOTGUN) ? 2 : 1;
 

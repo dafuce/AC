@@ -1987,7 +1987,6 @@ void serverdamage(client *target, client *actor, int damage, int gun, bool gib, 
         }
         else
         { // suicide
-            actor->state.frags--;
             actor->state.suicides++;
             actor->incrementvitacounter(VS_SUICIDES, 1);
             suic = true;

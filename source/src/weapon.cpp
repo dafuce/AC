@@ -18,6 +18,42 @@ sgray sgr[SGRAYS*3];
 int burstshotssettings[NUMGUNS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, };
 
 bool quicknade = false;
+bool quicknadepending = false;
+weapon *quicknadewasweapon = NULL;
+bool quickknife = false;
+bool quickknifepending = false;
+weapon *quickknifewasweapon = NULL;
+
+void selectweapon(weapon *w);
+
+void resetquickknife()
+{
+    quickknife = false;
+    quickknifepending = false;
+    quickknifewasweapon = NULL;
+}
+
+bool quickknifeactive() { return quickknife; }
+
+void resetquicknade()
+{
+    quicknade = false;
+    quicknadepending = false;
+    quicknadewasweapon = NULL;
+}
+
+void resetquickactions()
+{
+    resetquickknife();
+    resetquicknade();
+}
+
+void restorequicknade()
+{
+    weapon *restore = quicknadewasweapon;
+    resetquicknade();
+    if(restore && player1->state == CS_ALIVE && player1->weaponsel->type == GUN_GRENADE) selectweapon(restore);
+}
 
 void updatelastaction(playerent *d, int millis = lastmillis)
 {
@@ -38,20 +74,17 @@ void checkweaponswitch()
     {
         player1->prevweaponsel = player1->weaponsel;
         player1->weaponsel = player1->nextweaponsel;
-        if(quicknade){
-            keym *key_LMB = keyms.access(-1);
-            if(key_LMB->pressed)
-            {
-                player1->attacking = true; 
-                player1->weaponsel->attack(worldpos); 
-            }
-        }
     }
 }
 
 void selectweapon(weapon *w)
 {
     if(!w || ispaused || intermission) return;
+    if(quickknife && w->type != GUN_KNIFE)
+    {
+        resetquickknife();
+    }
+    if(quicknadepending && w->type != GUN_GRENADE) resetquicknade();
     weapon *current = player1->weaponsel;
     if(current->reloading)
     {
@@ -135,18 +168,38 @@ void quicknadethrow(bool on)
     if(player1->state != CS_ALIVE) return;
     if(on)
     {
+        if(quicknadepending) return;
         if(player1->weapons[GUN_GRENADE]->mag > 0)
         {
-            if(player1->weaponsel->type != GUN_GRENADE) selectweapon(player1->weapons[GUN_GRENADE]);
-            if(player1->weaponsel->type == GUN_GRENADE || player1->nextweaponsel->type == GUN_GRENADE)
+            resetquickknife();
+            quicknade = false;
+            if(player1->weaponsel->type == GUN_GRENADE)
             {
-                if(!(player1->weaponsel->type == GUN_GRENADE && player1->nextweaponsel->type != GUN_GRENADE)) attack(true);
+                quicknadewasweapon = player1->weaponchanging && player1->nextweaponsel != player1->weapons[GUN_GRENADE]
+                    ? player1->nextweaponsel
+                    : player1->prevweaponsel;
+                quicknadepending = false;
+                if(player1->weaponchanging && player1->nextweaponsel != player1->weapons[GUN_GRENADE])
+                {
+                    player1->nextweaponsel = player1->weapons[GUN_GRENADE];
+                    player1->weaponchanging = 0;
+                    addmsg(SV_WEAPCHANGE, "ri", GUN_GRENADE);
+                }
+                attack(true);
+            }
+            else
+            {
+                quicknadewasweapon = player1->weaponchanging && player1->nextweaponsel != player1->weapons[GUN_GRENADE]
+                    ? player1->nextweaponsel
+                    : player1->weaponsel;
+                quicknadepending = true;
+                attack(false);
             }
         }
     }
     else
     {
-        if(player1->weaponsel->type == GUN_GRENADE || player1->nextweaponsel->type == GUN_GRENADE)
+        if(quicknadepending || player1->weaponsel->type == GUN_GRENADE || player1->nextweaponsel->type == GUN_GRENADE)
         {
             attack(false);
             quicknade = true;
@@ -154,6 +207,38 @@ void quicknadethrow(bool on)
     }
 }
 COMMAND(quicknadethrow, "d");
+
+void quickknifeattack(bool on)
+{
+    if(!on || player1->state != CS_ALIVE) return;
+    if(quicknadepending) resetquicknade();
+    weapon *knife = player1->weapons[GUN_KNIFE];
+    if(!knife) return;
+    if(quickknife)
+    {
+        if(player1->weaponsel == knife) player1->attacking = true;
+        return;
+    }
+    if(player1->weaponsel == knife)
+    {
+        if(player1->weaponchanging && player1->nextweaponsel != knife)
+        {
+            player1->nextweaponsel = knife;
+            player1->weaponchanging = 0;
+            addmsg(SV_WEAPCHANGE, "ri", knife->type);
+        }
+        attack(true);
+        return;
+    }
+
+    quickknifewasweapon = player1->weaponchanging && player1->nextweaponsel != knife
+        ? player1->nextweaponsel
+        : player1->weaponsel;
+    quickknife = true;
+    quickknifepending = true;
+    player1->attacking = false;
+}
+COMMAND(quickknifeattack, "d");
 
 COMMANDF(currentprimary, "", () { intret(player1->primweap->type); });
 COMMANDF(prevweapon, "", () { intret(player1->prevweaponsel->type); });
@@ -1252,10 +1337,18 @@ bool grenades::attack(vec &targ)
     switch(state)
     {
         case GST_NONE:
-            if(waitdone && owner->attacking && this==owner->weaponsel)
+            if(waitdone && this==owner->weaponsel && (owner->attacking || (owner==player1 && quicknade)))
             {
-                attackevent(owner, type);
-                activatenade(vel);
+                if(!mag)
+                {
+                    if(owner==player1 && quicknade) restorequicknade();
+                }
+                else
+                {
+                    attackevent(owner, type);
+                    activatenade(vel);
+                    if(owner==player1 && quicknade) owner->attacking = false;
+                }
             }
         break;
 
@@ -1356,7 +1449,7 @@ void grenades::thrownade(const vec &vel)
     updatelastaction(owner);
     state = GST_THROWING;
     if(this==owner->weaponsel) owner->attacking = false;
-    if(quicknade && owner->weaponsel->type == GUN_GRENADE) selectweapon(owner->prevweaponsel);
+    if(quicknade && owner == player1 && owner->weaponsel->type == GUN_GRENADE) restorequicknade();
 }
 
 void grenades::dropnade()
@@ -1373,7 +1466,7 @@ void grenades::renderstats()
 }
 
 bool grenades::selectable() { return weapon::selectable() && state != GST_INHAND && mag; }
-void grenades::reset() { throwmillis = 0; cookingmillis = 0; quicknade = false; state = GST_NONE; }
+void grenades::reset() { throwmillis = 0; cookingmillis = 0; if(owner == player1 && !quicknadepending) resetquicknade(); state = GST_NONE; }
 
 void grenades::onselecting(bool sound)
 {
@@ -1697,11 +1790,86 @@ COMMANDF(setscope, "i", (int *on) { setscope(*on != 0); });
 
 void shoot(playerent *p, vec &targ)
 {
-    if(p->state!=CS_ALIVE) return;
+    if(p->state!=CS_ALIVE)
+    {
+        if(p == player1) resetquickactions();
+        return;
+    }
     weapon *weap = p->weaponsel, *bweap = p->weapons[GUN_GRENADE];
     if(bweap->busy()) bweap->attack(targ); // continue ongoing nade action
     else bweap = NULL;
     if(weap && !p->weaponchanging && weap != bweap) weap->attack(targ);
+    if(p != player1) return;
+
+    weapon *grenade = p->weapons[GUN_GRENADE];
+    if(quicknadepending)
+    {
+        if(!grenade->mag) resetquicknade();
+        else if(p->weaponsel == grenade)
+        {
+            if(p->weaponchanging)
+            {
+                p->nextweaponsel = grenade;
+                p->weaponchanging = 0;
+                addmsg(SV_WEAPCHANGE, "ri", grenade->type);
+            }
+            quicknadepending = false;
+            if(!quicknade) attack(true);
+        }
+        else if(!p->weaponchanging && p->weaponsel->deselectable() && !p->weaponsel->modelattacking())
+        {
+            weapon *previous = p->weaponsel;
+            selectweapon(grenade);
+            if(p->nextweaponsel == grenade)
+            {
+                p->prevweaponsel = previous;
+                p->weaponsel = p->nextweaponsel = grenade;
+                p->weaponchanging = 0;
+                addmsg(SV_WEAPCHANGE, "ri", grenade->type);
+                quicknadepending = false;
+                if(!quicknade) attack(true);
+            }
+            else resetquicknade();
+        }
+    }
+    if(!quickknife) return;
+
+    weapon *knife = p->weapons[GUN_KNIFE];
+    if(quickknifepending)
+    {
+        if(p->weaponsel == knife)
+        {
+            if(p->weaponchanging)
+            {
+                p->nextweaponsel = knife;
+                p->weaponchanging = 0;
+                addmsg(SV_WEAPCHANGE, "ri", knife->type);
+            }
+            quickknifepending = false;
+            p->attacking = true;
+        }
+        else if(!p->weaponchanging && p->weaponsel->deselectable() && !p->weaponsel->modelattacking())
+        {
+            weapon *previous = p->weaponsel;
+            selectweapon(knife);
+            if(p->nextweaponsel == knife)
+            {
+                p->prevweaponsel = previous;
+                p->weaponsel = p->nextweaponsel = knife;
+                p->weaponchanging = 0;
+                addmsg(SV_WEAPCHANGE, "ri", knife->type);
+                quickknifepending = false;
+                p->attacking = true;
+            }
+            else resetquickknife();
+        }
+    }
+    else if(p->weaponsel == knife && !p->weaponchanging && !p->attacking && !knife->modelattacking())
+    {
+        weapon *restore = quickknifewasweapon;
+        resetquickknife();
+        if(restore) selectweapon(restore);
+    }
 }
 
 void checkakimbo()

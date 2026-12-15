@@ -847,6 +847,7 @@ dir(right,    strafe, -1, k_right, k_left)
 void attack(bool on)
 {
     if(intermission || (ispaused && player1->state == CS_ALIVE) || ispaused) return;
+    if(player1->state == CS_ALIVE && quickknifeactive()) return;
     if(editmode) editdrag(on);
     else if(player1->state==CS_DEAD || player1->state==CS_SPECTATE)
     {
