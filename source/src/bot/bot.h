@@ -271,9 +271,9 @@ public:
      int GetShootDelay(void);
      virtual bool ChoosePreferredWeapon(void);
      virtual entity *SearchForEnts(bool bUseWPs, float flRange=9999.0f,
-                                   float flMaxHeight=JUMP_HEIGHT) = 0;
+                                    float flMaxHeight=JUMP_HEIGHT, bool bCarrierSuppliesOnly=false) = 0;
      virtual bool HeadToTargetEnt(void) = 0;
-     bool CheckItems(float flRange = 9999.0f);
+      bool CheckItems(float flRange = 9999.0f, bool bCarrierSuppliesOnly=false);
      bool InUnreachableList(entity *e);
      virtual bool DoSPStuff(void) = 0;
      vec GetEnemyPos(playerent *d);

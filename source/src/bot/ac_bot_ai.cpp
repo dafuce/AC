@@ -19,18 +19,19 @@ bool CACBot::HandleCTFObjectives()
     flaginfo &ownflag = flaginfos[ownteam];
     flaginfo &enemyflag = flaginfos[team_opposite(ownteam)];
     vec goal;
+    bool carrying = enemyflag.actor == m_pMyEnt;
 
     if(ownflag.state == CTFF_DROPPED)
     {
-        goal = ownflag.pos; // Recuperar bandera propia caída
+        goal = ownflag.pos; // Recover own flag dropped
     }
-    else if(enemyflag.actor == m_pMyEnt)
+    else if(carrying)
     {
         goal = vec(ownflag.flagent->x, ownflag.flagent->y, ownflag.flagent->z);
     }
     else if(enemyflag.state == CTFF_DROPPED || enemyflag.state == CTFF_INBASE)
     {
-        goal = enemyflag.pos; // Tomar/capturar bandera enemiga
+		goal = enemyflag.pos; // Capture enemy flag dropped or in base
     }
     else
     {
@@ -185,7 +186,7 @@ bool CACBot::ChoosePreferredWeapon()
 
         if(i == GUN_GRENADE)
         {
-            sWeaponScore += 30; // Nades have high priority
+            sWeaponScore += 10; // Nades have high priority
         }
 
         // The ideal distance would be between the Min and Max desired distance.
@@ -239,7 +240,7 @@ void CACBot::Reload(int Gun)
 
 };
 
-entity *CACBot::SearchForEnts(bool bUseWPs, float flRange, float flMaxHeight)
+entity *CACBot::SearchForEnts(bool bUseWPs, float flRange, float flMaxHeight, bool bCarrierSuppliesOnly)
 {
     /* Entities are scored on the following things:
         - Visibility
@@ -268,6 +269,8 @@ entity *CACBot::SearchForEnts(bool bUseWPs, float flRange, float flMaxHeight)
 
         if (!ents[i].spawned) continue;
         if (OUTBORD(e.x, e.y)) continue;
+        if (bCarrierSuppliesOnly && e.type != I_HEALTH && e.type != I_HELMET && e.type != I_ARMOUR) continue;
+        if (!m_pMyEnt->canpickup(e.type)) continue;
 
         bool bInteresting = false;
         short sAmmo = 0, sMaxAmmo = 0;

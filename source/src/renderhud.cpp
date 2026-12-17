@@ -2,6 +2,8 @@
 
 #include "cube.h"
 
+extern int heartbeat;
+
 void drawicon(Texture *tex, float x, float y, float s, int col, int row, float ts)
 {
     if(tex && tex->xs == tex->ys) quad(tex->id, x, y, s, ts*col, ts*row, ts);
@@ -71,15 +73,146 @@ void drawctfflagmarkers()
         if(x < -1 || x > 1 || y < -1 || y > 1) continue;
 
         float sx = (x + 1) * VIRTW / 2, sy = (1 - y) * VIRTH / 2;
+        float alpha = f.state == CTFF_STOLEN && f.actor ? 0.2f+(sinf(lastmillis/30.0f)+1.0f)/2.0f : 1.0f;
+        glColor4f(1.0f, 1.0f, 1.0f, alpha);
         if(f.state == CTFF_INBASE)
         {
-            drawradaricon(sx - iconsize/2, sy, iconsize, i, 3);
+            drawradaricon(sx - iconsize/2 + iconsize*0.125f, sy, iconsize, i, 3);
             glEnable(GL_BLEND);
         }
         quad(tex->id, sx, sy - iconsize/2, iconsize, 3/4.0f, i/4.0f, 1/4.0f, 1/4.0f);
     }
 
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
     glEnable(GL_BLEND);
+}
+
+static void drawdeathmarkerent(playerent *pl, float iconsize)
+{
+    if(!pl || lastmillis - pl->lastdeath >= 5000 || pl->deathpos.iszero()) return;
+
+    vec deathpos = pl->deathpos;
+    deathpos.z += 0.5f;
+
+    vec4 clip;
+    mvpmatrix.transform(deathpos, clip);
+    if(clip.w <= 0 || clip.x < -clip.w || clip.x > clip.w || clip.y < -clip.w || clip.y > clip.w || clip.z < -clip.w || clip.z > clip.w) return;
+
+    float x = clip.x / clip.w, y = clip.y / clip.w;
+    float sx = (x + 1) * VIRTW / 2, sy = (1 - y) * VIRTH / 2;
+    if(!m_teammode && pl == player1)
+    {
+        static Texture *tex = NULL;
+        if(!tex) tex = textureload("packages/misc/deathmarker.png", 3);
+        if(tex) drawicon(tex, sx - iconsize/2, sy - iconsize/2, iconsize, 0, 0, 1.0f);
+    }
+    else drawradaricon(sx - iconsize/2, sy - iconsize/2, iconsize, 1, team_base(pl->team));
+}
+
+void drawdeathmarker()
+{
+    static Texture *tex = NULL;
+    if(!tex) tex = textureload("packages/misc/radaricons.png", 3);
+    if(!tex || !tex->xs || !screenh) return;
+
+    float iconsize = float(tex->xs) * VIRTH / (4.0f * screenh);
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4ub(255, 255, 255, 255);
+
+    drawdeathmarkerent(player1, iconsize);
+    loopv(players)
+    {
+        playerent *pl = players[i];
+        if(!pl || pl == player1 || !m_teammode || !team_isactive(player1->team) || !isteam(player1->team, pl->team)) continue;
+        drawdeathmarkerent(pl, iconsize);
+    }
+    glEnable(GL_BLEND);
+}
+
+struct teamnametagvisibility
+{
+    playerent *player;
+    int clientnum, lastcheck, lastvisible;
+    bool visible, seen;
+
+    teamnametagvisibility() : player(NULL), clientnum(-1), lastcheck(-1), lastvisible(0), visible(false), seen(false) {}
+};
+
+VARP(showteammatenametags, 0, 1, 1);
+
+static void drawteammatenametags()
+{
+    if(!showteammatenametags || !m_teammode || !team_isactive(player1->team)) return;
+
+    static teamnametagvisibility visibility[MAXCLIENTS];
+    const int visibilitycheckinterval = 50, visibilitygrace = 200, visibilityfade = 250;
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4ub(255, 255, 255, 255);
+    glMatrixMode(GL_MODELVIEW);
+
+    loopv(players)
+    {
+        playerent *pl = players[i];
+        if(!pl || pl == player1) continue;
+        if(pl->clientnum < 0 || pl->clientnum >= MAXCLIENTS) continue;
+
+        teamnametagvisibility &vis = visibility[pl->clientnum];
+        if(pl->state != CS_ALIVE || !team_isactive(pl->team) || !isteam(player1->team, pl->team))
+        {
+            if(vis.player == pl && vis.clientnum == pl->clientnum) vis.seen = false;
+            continue;
+        }
+        if(vis.player != pl || vis.clientnum != pl->clientnum)
+        {
+            vis.player = pl;
+            vis.clientnum = pl->clientnum;
+            vis.lastcheck = -1;
+            vis.lastvisible = 0;
+            vis.visible = false;
+            vis.seen = false;
+        }
+        if(vis.lastcheck >= 0 && lastmillis < vis.lastcheck) vis.seen = false;
+        if(vis.lastcheck < 0 || lastmillis < vis.lastcheck || lastmillis - vis.lastcheck >= visibilitycheckinterval)
+        {
+            vis.lastcheck = lastmillis;
+            vec target(pl->o);
+            target.z += pl->eyeheight;
+            vis.visible = raycubelos(camera1->o, pl->o, pl->radius) || raycubelos(camera1->o, target, pl->radius);
+            if(vis.visible)
+            {
+                vis.lastvisible = lastmillis;
+                vis.seen = true;
+            }
+        }
+        if(!vis.seen) continue;
+
+        int timehidden = lastmillis - vis.lastvisible;
+        if(timehidden < 0 || timehidden >= visibilitygrace + visibilityfade) continue;
+        int alpha = timehidden <= visibilitygrace ? 255 : int(255.0f * (1.0f - float(timehidden - visibilitygrace) / visibilityfade));
+
+        vec head(pl->o);
+        head.z += pl->aboveeye + 0.15f;
+        vec4 clip;
+        mvpmatrix.transform(head, clip);
+        if(clip.w <= 0 || clip.x < -clip.w || clip.x > clip.w || clip.y < -clip.w || clip.y > clip.w || clip.z < -clip.w || clip.z > clip.w) continue;
+
+        float sx = (clip.x / clip.w + 1.0f) * VIRTW / 2.0f;
+        float sy = (1.0f - clip.y / clip.w) * VIRTH / 2.0f;
+        float distance = camera1->o.dist(pl->o);
+        float scale = clamp(14.0f / max(distance, 1.0f), 0.35f, 0.85f);
+        glPushMatrix();
+        glTranslatef(sx, sy - FONTH*scale - 4.0f, 0);
+        glScalef(scale, scale, 1.0f);
+        draw_text(pl->name, -text_width(pl->name)/2, 0, 255, 255, 255, alpha);
+        glPopMatrix();
+    }
+
+    glMatrixMode(GL_PROJECTION);
+    glPopAttrib();
 }
 
 void drawctficon(float x, float y, float s, int col, int row, float ts, int alpha)
@@ -291,6 +424,38 @@ void drawcrosshair(playerent *p, int n, color *c, float size)
     glTexCoord2f(0, 1); glVertex2f(VIRTW/2 - chsize, VIRTH/2 + chsize);
     glTexCoord2f(1, 1); glVertex2f(VIRTW/2 + chsize, VIRTH/2 + chsize);
     glEnd();
+}
+
+static float grenadefuseprogress(playerent *p)
+{
+    if(p != player1 || p->state != CS_ALIVE) return -1.0f;
+    grenades *nade = (grenades *)p->weapons[GUN_GRENADE];
+    if(!nade || nade->state != GST_INHAND || !nade->inhandnade || nade->inhandnade->timetolive <= 0) return -1.0f;
+    return clamp((lastmillis - nade->inhandnade->millis) / (float)nade->inhandnade->timetolive, 0.0f, 1.0f);
+}
+
+static void drawgrenadefuse(playerent *p)
+{
+    float progress = grenadefuseprogress(p);
+    if(progress <= 0.0f) return;
+
+    const int segments = max(1, int(progress * 96.0f));
+    const float radius = crosshairsize + 5.0f;
+    color ringcolor = getcrosshaircolor(p, p->weaponsel->type, NULL);
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_LINE_BIT);
+    glEnable(GL_BLEND);
+    glDisable(GL_TEXTURE_2D);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(ringcolor.r, ringcolor.g, ringcolor.b, 0.9f);
+    glLineWidth(2.5f);
+    glBegin(GL_LINE_STRIP);
+    loopi(segments+1)
+    {
+        float angle = -PI/2 + PI2 * progress * i / segments;
+        glVertex2f(VIRTW/2 + cosf(angle)*radius, VIRTH/2 + sinf(angle)*radius);
+    }
+    glEnd();
+    glPopAttrib();
 }
 
 void drawhitmarker()
@@ -588,6 +753,12 @@ void drawradar_showmap(playerent *p, int w, int h)
     vec mdd = vec(clmapdims.x1 - offx, clmapdims.y1 - offy, 0);
     vec ppv = vec(p->o).sub(mdd).mul(coordtrans);
 
+    if(player1->state == CS_DEAD && !player1->deathpos.iszero())
+    {
+        vec death = vec(player1->deathpos).sub(mdd).mul(coordtrans);
+        drawradarent(death.x, death.y, 0, 1, team_base(player1->team), iconsize, false);
+    }
+
     if(!(p->isspectating() && spect3rd)) drawradarent(ppv.x, ppv.y, p->yaw, (p->state==CS_ALIVE || p->state==CS_EDITING) ? (isattacking(p) ? 2 : 0) : 1, 2, iconsize, isattacking(p), "%s", colorname(p)); // local player
     loopv(players) // other players
     {
@@ -676,6 +847,16 @@ void drawradar_vicinity(playerent *p, int w, int h)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     circle(minimaptex, halfviewsize, halfviewsize, halfviewsize, usecenter.x/(float)gdim, usecenter.y/(float)gdim, scaleh, 31); //Draw mimimaptext as radar background
     glTranslatef(halfviewsize, halfviewsize, 0);
+
+    if(player1->state == CS_DEAD && !player1->deathpos.iszero())
+    {
+        vec death = vec(player1->deathpos).sub(d->o);
+        if(death.sqrxy() < d2s)
+        {
+            death.mul(scaled);
+            drawradarent(death.x, death.y, 0, 1, team_base(player1->team), iconsize, false);
+        }
+    }
 
     if(!(p->isspectating() && spect3rd)) drawradarent(0, 0, p->yaw, (p->state==CS_ALIVE || p->state==CS_EDITING) ? (isattacking(p) ? 2 : 0) : 1, 2, iconsize, isattacking(p), "%s", colorname(p)); // local player
     loopv(players) // other players
@@ -809,6 +990,7 @@ VARFP(damagescreen, 0, 1, 1, { if(!damagescreen) damageblendmillis = 0; });
 VARP(damagescreenfactor, 1, 7, 100);
 VARP(damagescreenalpha, 1, 45, 100);
 VARP(damagescreenfade, 0, 125, 1000);
+VARP(shieldtexture, 0, 1, 1);
 
 void damageblend(int n, void *p)
 {
@@ -835,6 +1017,18 @@ const char *ghoststrings[] =
 {
   "none", "deathcam", "chase 1st", "chase 3rd [O]", "chase 3rd [A]", "fly", "overview", ""
 };
+
+static void drawscreenoverlay(Texture *tex)
+{
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, tex->id);
+    glBegin(GL_TRIANGLE_STRIP);
+    glTexCoord2f(0, 0); glVertex2f(0, 0);
+    glTexCoord2f(1, 0); glVertex2f(VIRTW, 0);
+    glTexCoord2f(0, 1); glVertex2f(0, VIRTH);
+    glTexCoord2f(1, 1); glVertex2f(VIRTW, VIRTH);
+    glEnd();
+}
 
 void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwater, int elapsed)
 {
@@ -868,29 +1062,39 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
         glEnd();
     }
 
-    if(lastmillis < damageblendmillis && damageblendplayer == p)
+    bool damageflash = lastmillis < damageblendmillis && damageblendplayer == p;
+    bool heartbeatpulse = p == player1 && p->state == CS_ALIVE && camera1 == player1 && heartbeat && !m_osok && p->health <= heartbeat;
+    bool shielded = shieldtexture && p == player1 && p->state == CS_ALIVE && camera1 == player1 && p->health >= 75 && p->armour >= 75;
+    if(shielded)
+    {
+        static Texture *shieldtex = NULL;
+        if(!shieldtex) shieldtex = textureload("packages/misc/shielded.png", 3);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(1.0f, 1.0f, 1.0f, 0.4f);
+        drawscreenoverlay(shieldtex);
+    }
+    if(damageflash || heartbeatpulse)
     {
         static Texture *damagetex = NULL;
         if(!damagetex) damagetex = textureload("packages/misc/damage.png", 3);
-
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, damagetex->id);
-        float fade = damagescreenalpha/100.0f;
-        if(damageblendmillis - lastmillis < damagescreenfade)
-            fade *= float(damageblendmillis - lastmillis)/damagescreenfade;
+        float fade = 0.0f;
+        if(damageflash)
+        {
+            fade = damagescreenalpha/100.0f;
+            if(damageblendmillis - lastmillis < damagescreenfade)
+                fade *= float(damageblendmillis - lastmillis)/damagescreenfade;
+        }
+        if(heartbeatpulse)
+            fade = max(fade, (sinf(lastmillis / 250.0f) + 1.0f) * 0.5f * damagescreenalpha/100.0f);
         glColor4f(fade, fade, fade, fade);
-
-        glBegin(GL_TRIANGLE_STRIP);
-        glTexCoord2f(0, 0); glVertex2f(0, 0);
-        glTexCoord2f(1, 0); glVertex2f(VIRTW, 0);
-        glTexCoord2f(0, 1); glVertex2f(0, VIRTH);
-        glTexCoord2f(1, 1); glVertex2f(VIRTW, VIRTH);
-        glEnd();
+        drawscreenoverlay(damagetex);
     }
 
     glEnable(GL_TEXTURE_2D);
     drawctfflagmarkers();
+    drawdeathmarker();
+    drawteammatenametags();
 
     playerent *targetplayer = playerincrosshair();
     bool menu = menuvisible();
@@ -900,6 +1104,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     {
         bool drawteamwarning = crosshairteamsign && targetplayer && isteam(targetplayer->team, p->team) && targetplayer->state==CS_ALIVE;
         if(!reloading) p->weaponsel->renderaimhelp(drawteamwarning);
+        drawgrenadefuse(p);
         if(!hidereloadindicator && p == player1 && p->state == CS_ALIVE && p->weaponsel->type != GUN_GRENADE && p->weaponsel->type != GUN_KNIFE)
         {
             int mag = p->weaponsel->mag;
@@ -1159,7 +1364,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
         glLoadIdentity();
         glOrtho(0, VIRTW*2, VIRTH*2, 0, -1, 1);
         int right = VIRTW*2 - FONTH/2;
-        int modey = VIRTH*3/2 - FONTH*4;
+        int modey = VIRTH*3/2 - FONTH*5;
         const char *specttext = "GHOST";
         if(player1->team == TEAM_SPECT) specttext = "GHOST";
         else if(player1->team == TEAM_CLA_SPECT) specttext = "[CLA]";
@@ -1167,18 +1372,18 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
         draw_text(specttext, right - text_width(specttext), modey - FONTH*2);
 
         extern bool smoverviewflyforbidden();
-        int firstmode = SM_FOLLOW1ST, lastmode = smoverviewflyforbidden() ? SM_FLY : SM_OVERVIEW;
+        int firstmode = SM_FOLLOW1ST, lastmode = smoverviewflyforbidden() ? SM_FOLLOW3RD_TRANSPARENT : SM_OVERVIEW;
         int optiony = modey - FONTH;
-        loopi(lastmode - firstmode)
+        loopi(lastmode - firstmode + 1)
         {
             int mode = firstmode + i;
             draw_textf(mode == player1->spectatemode ? "\fY%s" : "\fZ%s",
                        right - text_width(ghoststrings[mode]), optiony + FONTH*i, ghoststrings[mode]);
         }
 
-        if(is_spect)
+        if(is_spect && !menu)
         {
-            defformatstring(name)("Spectating %s", colorname(players[player1->followplayercn]), player1->followplayercn);
+            defformatstring(name)("spectating %s", colorname(players[player1->followplayercn]), player1->followplayercn);
             float scale = 1.5f;
             glPushMatrix();
             glScalef(scale, scale, 1.0f);
@@ -1246,7 +1451,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
                 if((flaginfos[0].state==CTFF_STOLEN && flaginfos[0].actor == p && flaginfos[0].ack) ||
                    (flaginfos[1].state==CTFF_STOLEN && flaginfos[1].actor == p && flaginfos[1].ack && ++ft))
                 {
-                    drawctficon(VIRTW-225-10, VIRTH*5/8, 225, ft, 1, 1/2.0f, (sinf(lastmillis/100.0f)+1.0f) *128);
+                    drawctficon(VIRTW-225-400, VIRTH*5/8, 225, ft, 1, 1/2.0f, (sinf(lastmillis/100.0f)+1.0f) *128);
                 }
             }
         }

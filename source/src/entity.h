@@ -421,6 +421,7 @@ public:
     int lifesequence;                   // sequence id for each respawn, used in damage test
     int frags, flagscore, deaths, tks;
     int lastaction, lastmove, lastpain, lastvoicecom, lastdeath;
+    vec deathpos;
     int clientrole;
     bool attacking;
     string name;

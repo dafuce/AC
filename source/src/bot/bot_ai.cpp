@@ -845,11 +845,11 @@ void CBot::MainAI()
 
     if(ctfCarryingEnemyFlag)
     {
-        if(CheckItems(25.0f))
+        if(CheckItems(25.0f, true))
         {
             CheckReload();
             AddDebugText("CTF carrier seeking supplies");
-            LogDecision("CTF-SUPPLY", "seeking nearby health or ammo");
+            LogDecision("CTF-SUPPLY", "seeking nearby health or armour");
             m_eCurrentBotState = STATE_ENT;
             return;
         }
@@ -1913,7 +1913,7 @@ bool CBot::WaterNav()
     return false;
 }
 
-bool CBot::CheckItems(float flRange)
+bool CBot::CheckItems(float flRange, bool bCarrierSuppliesOnly)
 {
     if (!m_pCurrentGoalWaypoint && !CheckJump() && CheckStuck())
     {
@@ -1931,7 +1931,7 @@ bool CBot::CheckItems(float flRange)
             return false;
         else
         {
-            m_pTargetEnt = SearchForEnts(!m_classicsp, flRange);
+            m_pTargetEnt = SearchForEnts(!m_classicsp, flRange, JUMP_HEIGHT, bCarrierSuppliesOnly);
             m_iCheckEntsDelay = lastmillis + RandomLong(2500, 5000);
         }
     }

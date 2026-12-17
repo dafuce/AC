@@ -28,7 +28,7 @@ public:
      virtual bool ChoosePreferredWeapon(void);
      void Reload(int Gun);
      virtual entity *SearchForEnts(bool bUseWPs, float flRange=9999.0f,
-                                   float flMaxHeight=JUMP_HEIGHT);
+                                    float flMaxHeight=JUMP_HEIGHT, bool bCarrierSuppliesOnly=false);
      virtual bool HeadToTargetEnt(void);
      virtual bool DoSPStuff(void);
       virtual bool HandleCTFObjectives(void);

@@ -77,6 +77,17 @@ void checkweaponswitch()
     }
 }
 
+static void cancelplayerreload()
+{
+    weapon *current = player1->weaponsel;
+    if(!current->reloading) return;
+    if(lastmillis < current->reloading + current->info.reloadtime)
+    {
+        if(current->cancelreload()) addmsg(SV_RELOADCANCEL, "ri2", lastmillis, current->type);
+    }
+    else current->reloading = current->reloadbullets = 0;
+}
+
 void selectweapon(weapon *w)
 {
     if(!w || ispaused || intermission) return;
@@ -86,14 +97,7 @@ void selectweapon(weapon *w)
     }
     if(quicknadepending && w->type != GUN_GRENADE) resetquicknade();
     weapon *current = player1->weaponsel;
-    if(current->reloading)
-    {
-        if(lastmillis < current->reloading + current->info.reloadtime)
-        {
-            if(current->cancelreload()) addmsg(SV_RELOADCANCEL, "ri2", lastmillis, current->type);
-        }
-        else current->reloading = current->reloadbullets = 0;
-    }
+    cancelplayerreload();
     if(!current->deselectable()) return;
     if(w->selectable())
     {
@@ -173,6 +177,7 @@ void quicknadethrow(bool on)
         {
             resetquickknife();
             quicknade = false;
+            cancelplayerreload();
             if(player1->weaponsel->type == GUN_GRENADE)
             {
                 quicknadewasweapon = player1->weaponchanging && player1->nextweaponsel != player1->weapons[GUN_GRENADE]
@@ -234,6 +239,7 @@ void quickknifeattack(bool on)
     quickknifewasweapon = player1->weaponchanging && player1->nextweaponsel != knife
         ? player1->nextweaponsel
         : player1->weaponsel;
+    cancelplayerreload();
     quickknife = true;
     quickknifepending = true;
     player1->attacking = false;
@@ -1557,7 +1563,7 @@ void gun::attackfx(const vec &from, const vec &to, int millis)
 }
 
 int gun::modelanim() { return modelattacking() ? ANIM_GUN_SHOOT|ANIM_LOOP : ANIM_GUN_IDLE; }
-void gun::checkautoreload() { if(autoreload && owner==player1 && !mag) reload(true); }
+void gun::checkautoreload() { if(autoreload && owner==player1 && !mag && !quicknadepending && !quickknifepending) reload(true); }
 void gun::onownerdies() { shots = 0; }
 
 

@@ -241,6 +241,13 @@ void renderscore(playerent *d)
 
 int totalplayers = 0;
 
+static const char *scoreboardservername(serverinfo *s)
+{
+    if(!s) return "";
+    enet_uint32 ip = ENET_NET_TO_HOST_32(s->address.host);
+    return ((ip >> 24) & 255) == 192 && ((ip >> 16) & 255) == 168 ? "***.***" : s->name;
+}
+
 void renderteamscore(teamscore *t)
 {
     if(!scorelines.empty()) // space between teams
@@ -406,7 +413,7 @@ void renderscores(void *menu, bool init)
             filtertext(text, s->sdesc, FTXT__SERVDESC);
             //for(char *p = text; (p = strchr(p, '\"')); *p++ = ' ');
             //text[30] = '\0'; // serverbrowser has less room - +8 chars here - 2010AUG03 - seems it was too much, falling back to 30 (for now): TODO get real width of menu as reference-width. FIXME: cutoff
-            concatformatstring(serverline, "%s:%d %s", s->name, s->port, text);
+            concatformatstring(serverline, "%s:%d %s", scoreboardservername(s), s->port, text);
             //printf("SERVERLINE: %s\n", serverline);
         }
     }
@@ -461,7 +468,7 @@ const char *asciiscores(bool destjpg)
         {
             string sdesc;
             filtertext(sdesc, s->sdesc, FTXT__SERVDESC | FTXT_NOCOLOR);
-            formatstring(text)(", %s:%d %s", s->name, s->port, sdesc);
+            formatstring(text)(", %s:%d %s", scoreboardservername(s), s->port, sdesc);
             addstr(t, e, text);
         }
     }

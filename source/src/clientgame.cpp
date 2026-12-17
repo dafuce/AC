@@ -1041,7 +1041,7 @@ void dodamage(int damage, playerent *pl, playerent *actor, int gun, bool gib, bo
     else audiomgr.playsound(S_PAIN1+rnd(5), pl);
 }
 
-// color the names in the killfeed based on team red or blue. Have white if the team sizes is 1
+// Use team colors when at least one team has more than one player.
 static bool killfeedteamcolors()
 {
     if(!m_teammode) return false;
@@ -1056,7 +1056,7 @@ static const char *killfeedname(playerent *d)
 {
     static string name[4];
     static int index = 0;
-    const char *color = killfeedteamcolors() ? (team_base(d->team) ? "\f1" : "\f3") : "\f5";
+    const char *color = killfeedteamcolors() ? (team_base(d->team) ? "\f1" : "\f3") : !m_teammode && d != player1 ? "\fg" : "\f5";
     index = (index + 1) % 4;
     formatstring(name[index])("%s%s\f5", color, colorname(d));
     return name[index];
