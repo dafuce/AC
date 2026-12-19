@@ -23,6 +23,7 @@ COMMANDF(showscores, "i", (int *on) { showscores(*on != 0); });
 VARFP(sc_flags,      0,  0, 100, needscoresreorder = true);
 VARFP(sc_frags,      0,  1, 100, needscoresreorder = true);
 VARFP(sc_deaths,    -1,  2, 100, needscoresreorder = true);
+VARFP(sc_assists,   -1,  3, 100, needscoresreorder = true);
 VARFP(sc_ratio,     -1, -1, 100, needscoresreorder = true);
 VARFP(sc_lag,       -1,  4, 100, needscoresreorder = true);
 VARFP(sc_clientnum, -1,  5, 100, needscoresreorder = true);
@@ -91,15 +92,16 @@ vector<discscore> discscores;
 
 struct teamscore
 {
-    int team, frags, deaths, flagscore;
+    int team, frags, assists, deaths, flagscore;
     vector<playerent *> teammembers;
-    teamscore(int t) : team(t), frags(0), deaths(0), flagscore(0) {}
+    teamscore(int t) : team(t), frags(0), assists(0), deaths(0), flagscore(0) {}
 
     void addplayer(playerent *d)
     {
         if(!d) return;
         teammembers.add(d);
         frags += d->frags;
+        assists += d->assists;
         deaths += d->deaths;
         if(m_flags_) flagscore += d->flagscore;
     }
@@ -107,6 +109,7 @@ struct teamscore
     void addscore(discscore &d)
     {
         frags += d.frags;
+        assists += d.assists;
         deaths += d.deaths;
         if(m_flags_) flagscore += d.flags;
     }
@@ -193,6 +196,7 @@ void renderdiscscores(int team)
         if(m_flags_) line.addcol(sc_flags, "%d", d.flags);
         line.addcol(sc_frags, "%d", d.frags);
         line.addcol(sc_deaths, "%d", d.deaths);
+        line.addcol(sc_assists, "%d", d.assists);
         line.addcol(sc_ratio, "%.2f", SCORERATIO(d.frags, d.deaths));
         line.addcol(sc_lag, "%s", clag);
         line.addcol(sc_clientnum, "DISC");
@@ -224,6 +228,7 @@ void renderscore(playerent *d)
     if(m_flags_) line.addcol(sc_flags, "%d", d->flagscore);
     line.addcol(sc_frags, "%d", d->frags);
     line.addcol(sc_deaths, "%d", d->deaths);
+    line.addcol(sc_assists, "%d", d->assists);
     line.addcol(sc_ratio, "%.2f", SCORERATIO(d->frags, d->deaths));
     if(multiplayer(NULL) || watchingdemo) line.addcol(sc_lag, "%s", lagping);
 
@@ -260,6 +265,7 @@ void renderteamscore(teamscore *t)
     if(m_flags_) line.addcol(sc_flags, "%d", t->flagscore);
     line.addcol(sc_frags, "%d", t->frags);
     line.addcol(sc_deaths, "%d", t->deaths);
+    line.addcol(sc_assists, "%d", t->assists);
     line.addcol(sc_ratio, "%.2f", SCORERATIO(t->frags, t->deaths));
     if(multiplayer(NULL) || watchingdemo) line.addcol(sc_lag);
     int n = t->teammembers.length();
@@ -283,6 +289,7 @@ void reorderscorecolumns()
     if(m_flags_) sscore.addcol(sc_flags, "flags");
     sscore.addcol(sc_frags, "frags");
     sscore.addcol(sc_deaths, "deaths");
+    sscore.addcol(sc_assists, "assists");
     sscore.addcol(sc_ratio, "ratio");
     if(multiplayer(NULL) || watchingdemo) sscore.addcol(sc_lag, "pj/ping");
     sscore.addcol(sc_clientnum, "cn");

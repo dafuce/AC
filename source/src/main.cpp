@@ -48,12 +48,18 @@ void quit()                     // normal exit
     resetcontext();
     alias("onQuit", "");
     alias("mapstartonce", "");
-    extern void writeinitcfg();
-    writeinitcfg();
+    if(!botrunner)
+    {
+        extern void writeinitcfg();
+        writeinitcfg();
+    }
     writeservercfg();
     writepcksourcecfg();
-    if(resetcfg) deletecfg();
-    else writecfg();
+    if(!botrunner)
+    {
+        if(resetcfg) deletecfg();
+        else writecfg();
+    }
     savehistory();
     writemapmodelattributes();
     entropy_save();
@@ -1402,6 +1408,14 @@ if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
     if(SDL_InitSubSystem(SDL_INIT_VIDEO)<0) fatal("Unable to initialize SDL Video");
 
     initlog("video: mode");
+    if(botrunner)
+    {
+        fullscreen = fullscreendesktop = 0;
+        scr_w = SCR_MINW;
+        scr_h = SCR_MINH;
+        depthbits = stencilbits = fsaa = vsync = 0;
+    }
+    else stencilbits = 8;
     int useddepthbits = 0, usedfsaa = 0;
     setupscreen(useddepthbits, usedfsaa);
 
@@ -1503,6 +1517,7 @@ if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
     if(!execfile("config/saved.cfg"))
     {
         exec("config/defaults.cfg");
+        if(botrunner) alias("mapstartonce", "");
         bootstrapentropy += 5 + rnd(7);
     }
     autostartscripts("_aftersaved_");
@@ -1516,8 +1531,17 @@ if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
     execfile("config/autoexec.cfg");
     exechook(HOOK_SP_MP, "autoexec", "");
 
-
-
+    if(botrunner)
+    {
+        execute("new_gfx_quality 1");
+        setvar("maxfps", 60);
+    }
+    else
+    {
+        stencilbits = 8;
+        setvar("stencilshadow", 40);
+        setvar("ignoreoverride_nostencilshadows", 1);
+    }
 
     initing = NOT_INITING;
     uniformtexres = !hirestextures;

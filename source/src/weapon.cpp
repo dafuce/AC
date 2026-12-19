@@ -1761,11 +1761,44 @@ bool knife::attack(vec &targ)
     vec unitv;
     float dist = to.dist(from, unitv);
     unitv.div(dist);
-    unitv.mul(3); // punch range
+    unitv.mul(5); // punch range
     to = from;
     to.add(unitv);
-    intersectgeometry(from,to);
-    if ( owner->pitch < 0 ) to.z += 2.5 * sin( owner->pitch * 0.01745329 );
+    intersectgeometry(from, to);
+
+    float hitdist;
+    int hitzone;
+    if(!intersectclosest(from, to, owner, hitdist, hitzone))
+    {
+        extern bool botrunner;
+        extern float fov;
+        float spacing = 0.2f * (owner == player1 && !botrunner && aspect > 0 && fovy > 0
+            ? tanf(fovy * 0.5f * RAD) * aspect : tanf(fov * 0.5f * RAD));
+        vec forward(unitv);
+        forward.normalize();
+        vec right(forward.y, -forward.x, 0);
+        if(right.squaredlen() < 1e-8f) right = vec(cosf(owner->yaw * RAD), sinf(owner->yaw * RAD), 0);
+        else right.normalize();
+        vec up;
+        up.cross(right, forward).normalize();
+        vec best(to);
+        float bestdist = 1e16f;
+        for(int y = -1; y <= 1; y++) for(int x = -1; x <= 1; x++)
+        {
+            if(!x && !y) continue;
+            vec direction(forward);
+            direction.add(vec(right).mul(x * spacing)).add(vec(up).mul(y * spacing)).normalize().mul(unitv.magnitude());
+            vec target(from);
+            target.add(direction);
+            intersectgeometry(from, target);
+            if(intersectclosest(from, target, owner, hitdist, hitzone) && hitdist < bestdist)
+            {
+                bestdist = hitdist;
+                best = target;
+            }
+        }
+        to = best;
+    }
 
     attackevent(owner, type);
 

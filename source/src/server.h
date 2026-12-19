@@ -126,8 +126,9 @@ struct clientstate : playerstate
     int akimbomillis;
     int reloadbullets[NUMGUNS], reloadmillis[NUMGUNS];
     bool scoped;
-    int flagscore, frags, teamkills, deaths, shotdamage, damage, events, lastdisc, reconnections;
+    int flagscore, frags, assists, teamkills, deaths, shotdamage, damage, events, lastdisc, reconnections;
     int suicides, friendlyfire, enemyfire, goodflags, antiflags; // match only vita replacement
+    vector<int> contributors;
 
     clientstate() : state(CS_DEAD)
     {
@@ -153,7 +154,7 @@ struct clientstate : playerstate
         grenades.reset();
         akimbomillis = 0;
         scoped = forced = false;
-        flagscore = frags = teamkills = deaths = shotdamage = damage = events = lastdisc = reconnections = 0;
+        flagscore = frags = assists = teamkills = deaths = shotdamage = damage = events = lastdisc = reconnections = 0;
         lastdeath = lastclaction = 0;
         loopi(NUMGUNS) reloadbullets[i] = reloadmillis[i] = 0;
         suicides = friendlyfire = enemyfire = goodflags = antiflags = 0;
@@ -163,6 +164,7 @@ struct clientstate : playerstate
     void respawn()
     {
         playerstate::respawn();
+        contributors.setsize(0);
         o = vec(-1e10f, -1e10f, -1e10f);
         lastspawn = -1;
         spawn = 0;
@@ -176,18 +178,19 @@ struct savedscore
 {
     string name;
     uint ip;
-    int frags, flagscore, deaths, teamkills, shotdamage, damage, team, events, lastdisc, reconnections;
+    int frags, assists, flagscore, deaths, teamkills, shotdamage, damage, team, events, lastdisc, reconnections;
     bool valid, forced;
 
     void reset()
     {
         // to avoid 2 connections with the same score... this can disrupt some laggers that eventually produces 2 connections (but it is rare)
-        frags = flagscore = deaths = teamkills = shotdamage = damage = events = lastdisc = reconnections = 0;
+        frags = assists = flagscore = deaths = teamkills = shotdamage = damage = events = lastdisc = reconnections = 0;
     }
 
     void save(clientstate &cs, int t)
     {
         frags = cs.frags;
+        assists = cs.assists;
         flagscore = cs.flagscore;
         deaths = cs.deaths;
         teamkills = cs.teamkills;
@@ -204,6 +207,7 @@ struct savedscore
     void restore(clientstate &cs)
     {
         cs.frags = frags;
+        cs.assists = assists;
         cs.flagscore = flagscore;
         cs.deaths = deaths;
         cs.teamkills = teamkills;
@@ -455,7 +459,7 @@ const char *messagenames[SV_NUM] =
     "SV_CLIENT",
     "SV_EXTENSION",
     "SV_MAPIDENT", "SV_DEMOCHECKSUM", "SV_DEMOSIGNATURE",
-    "SV_PAUSEMODE", "SV_ROUNDSCORE", "SV_HUDMSG", "SV_RELOADCANCEL"
+    "SV_PAUSEMODE", "SV_GETVITA", "SV_VITADATA", "SV_ROUNDSCORE", "SV_HUDMSG", "SV_RELOADCANCEL", "SV_ASSIST"
 };
 
 const char *entnames[] =
@@ -521,7 +525,7 @@ itemstat ammostats[NUMGUNS] =
     { 14, 28,  21,  S_ITEMAMMO  },   // shotgun
     { 60, 90,  90,  S_ITEMAMMO  },   // subgun
     { 10, 20,  15,  S_ITEMAMMO  },   // sniper
-    { 40, 60,  60,  S_ITEMAMMO  },   // assault
+    { 40, 60,  80,  S_ITEMAMMO  },   // assault
     {  1,  0,   3,  S_ITEMAMMO  },   // grenade
     {100,  0, 100,  S_ITEMAKIMBO}    // akimbo
 };
@@ -541,7 +545,7 @@ guninfo guns[NUMGUNS] =
     //pFX: pushfactor
     //modelname                 sound                reloadtime        damage    projspeed  spread     magsize    mKB      reB          reF        isauto
     //             title                      reload       attackdelay      piercing     part     recoil       mKR     reI        reM        pFX
-    { "knife",   "Knife",        S_KNIFE,   S_NULL,     0,      500,    50, 100,     0,   0,  1,    1,   1,    0,  0,   0,   0,    0,    0,   1,   false },
+    { "knife",   "Knife",        S_KNIFE,   S_NULL,     0,      750,    75, 100,     0,   0,  1,    1,   1,    0,  0,   0,   0,    0,    0,   1,   false },
     { "pistol",  "Pistol",       S_PISTOL,  S_RPISTOL,  1400,   160,    18,   0,     0,   0, 53,   10,   10,   6,  5,   6,  35,   58,   125,  1,   false },
     { "carbine", "TMP-M&A CB",   S_CARBINE, S_RCARBINE, 1800,   720,    60,  40,     0,   0, 10,   60,   10,   4,  4,  10,  60,   60,   150,  1,   false },
     { "shotgun", "V-19 CS",      S_SHOTGUN, S_RSHOTGUN, 2400,   880,    1,    0,     0,   0,  1,   35,    7,   9,  9,  10, 140,  140,   125,  1,   false },   // CAUTION dmg only sane for server!

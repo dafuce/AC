@@ -515,6 +515,18 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 hudonlyf("Last man standing!");
                 break;
 
+            case SV_ASSIST:
+            {
+                int cn = getint(p), assists = getint(p);
+                playerent *helper = getclient(cn);
+                if(helper)
+                {
+                    helper->assists = assists;
+                    if(helper == player1) hudonlyf("+Assist");
+                }
+                break;
+            }
+
             case SV_ITEMLIST:
             {
                 int n;
@@ -791,6 +803,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                         gunselect = getint(p),
                         flagscore = getint(p),
                         frags = getint(p),
+                        assists = getint(p),
                         deaths = getint(p),
                         health = getint(p),
                         armour = getint(p),
@@ -804,6 +817,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                     d->lifesequence = lifesequence;
                     d->flagscore = flagscore;
                     d->frags = frags;
+                    d->assists = assists;
                     d->deaths = deaths;
                     d->tks = teamkills;
                     if(d!=player1)
@@ -832,6 +846,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                     filtertext(ds.name, text, FTXT__PLAYERNAME, MAXNAMELEN);
                     ds.flags = getint(p);
                     ds.frags = getint(p);
+                    ds.assists = getint(p);
                     ds.deaths = getint(p);
                 }
                 break;

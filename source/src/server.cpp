@@ -1907,6 +1907,7 @@ bool serverpickup(int i, int sender)         // server side item pickup, acknowl
         }
         sendf(-1, 1, "ri3", SV_ITEMACC, i, sender);
         cl->state.pickup(sg->sents[i].type);
+        if(e.type == I_HEALTH && cl->state.health >= powerupstats[0].max) cl->state.contributors.setsize(0);
         if (m_lss && sg->sents[i].type == I_GRENADE) cl->state.pickup(sg->sents[i].type); // get two nades at lss
     }
     e.spawned = false;
@@ -1934,7 +1935,9 @@ void serverdamage(client *target, client *actor, int damage, int gun, bool gib, 
     if ( m_arena && gun == GUN_GRENADE && sg->arenaroundstartmillis + 2000 > sg->gamemillis && target != actor ) return;
     if(target != actor && isteam(target->team, actor->team) && !sg->friendlyfire) return;
     clientstate &ts = target->state;
-    ts.dodamage(damage, gun);
+    int healthdamage = ts.dodamage(damage, gun);
+    if(m_teammode && target != actor && !isteam(target->team, actor->team) && healthdamage > 0 && damage < INT_MAX && ts.contributors.find(actor->clientsequence) < 0)
+        ts.contributors.add(actor->clientsequence);
     if(damage < INT_MAX)
     {
         actor->state.damage += damage;
@@ -1992,6 +1995,17 @@ void serverdamage(client *target, client *actor, int damage, int gun, bool gib, 
             suic = true;
             mlog(ACLOG_INFO, "[%s] %s suicided", actor->hostname, actor->name);
         }
+        if(!suic && !tk)
+        {
+            loopv(ts.contributors)
+            {
+                client *helper = getclientbysequence(ts.contributors[i]);
+                if(!helper || helper == actor || !isteam(helper->team, actor->team)) continue;
+                helper->state.assists++;
+                sendf(-1, 1, "ri3", SV_ASSIST, helper->clientnum, helper->state.assists);
+            }
+        }
+        ts.contributors.setsize(0);
         bool firstblood = !sg->firstbloodawarded && !suic && !tk;
         if(firstblood) sg->firstbloodawarded = true;
         sendf(-1, 1, "ri6", gib ? SV_GIBDIED : SV_DIED, target->clientnum, actor->clientnum, actor->state.frags, gun, firstblood ? 1 : 0);
@@ -2845,6 +2859,7 @@ void senddisconnectedscores(int cn)
                 sendstring(sc.name, p);
                 putint(p, sc.flagscore);
                 putint(p, sc.frags);
+                putint(p, sc.assists);
                 putint(p, sc.deaths);
             }
         }
@@ -2876,6 +2891,7 @@ void disconnect_client(int n, int reason)
     totalclients--;
     c.peer->data = (void *)-1;
     if(reason>=0) enet_peer_disconnect(c.peer, reason);
+    loopv(clients) clients[i]->state.contributors.removeobj(c.clientsequence);
     clients[n]->zap();
     sendf(-1, 1, "rii", SV_CDIS, n);
     if(curvote) curvote->evaluate();
@@ -2899,7 +2915,7 @@ void sendiplist(int receiver, int cn)
 
 void sendresume(client &c, bool broadcast)
 {
-    sendf(broadcast ? -1 : c.clientnum, 1, "ri3i8ivvi", SV_RESUME,
+    sendf(broadcast ? -1 : c.clientnum, 1, "ri3i9ivvi", SV_RESUME,
             c.clientnum,
             c.state.state,
             c.state.lifesequence,
@@ -2907,6 +2923,7 @@ void sendresume(client &c, bool broadcast)
             c.state.gunselect,
             c.state.flagscore,
             c.state.frags,
+            c.state.assists,
             c.state.deaths,
             c.state.health,
             c.state.armour,
@@ -3022,6 +3039,7 @@ void welcomepacket(packetbuf &p, int n)
             putint(p, c.state.gunselect);
             putint(p, c.state.flagscore);
             putint(p, c.state.frags);
+            putint(p, c.state.assists);
             putint(p, c.state.deaths);
             putint(p, c.state.health);
             putint(p, c.state.armour);
@@ -3078,7 +3096,7 @@ int checktype(int type, client *cl)
                         SV_CALLVOTESUC, SV_CALLVOTEERR, SV_VOTERESULT,
                         SV_SETTEAM, SV_TEAMDENY, SV_SERVERMODE, SV_IPLIST,
                         SV_SENDDEMOLIST, SV_SENDDEMO, SV_DEMOPLAYBACK,
-                         SV_CLIENT, SV_DEMOCHECKSUM, SV_PAUSEMODE, SV_ROUNDSCORE };
+                         SV_CLIENT, SV_DEMOCHECKSUM, SV_PAUSEMODE, SV_ROUNDSCORE, SV_ASSIST };
     // only allow edit messages in coop-edit mode
     static int edittypes[] = { SV_EDITENT, SV_EDITXY, SV_EDITARCH, SV_EDITBLOCK, SV_EDITD, SV_EDITE, SV_NEWMAP };
     if(cl)
