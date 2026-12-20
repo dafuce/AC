@@ -411,10 +411,23 @@ void framedquadtexture(GLuint tex, int x, int y, int xs, int ys, int border, int
 VARP(aboveheadiconsize, 0, 50, 1000);
 VARP(aboveheadiconfadetime, 1, 2000, 10000);
 
+bool voicecomactive(playerent *p)
+{
+    if(!p || !p->lastvoicecom) return false;
+    int elapsed = lastmillis - p->lastvoicecom;
+    if(elapsed < 0) return false;
+    int duration = p->lastvoicecomduration > 0 ? p->lastvoicecomduration : aboveheadiconfadetime;
+    return elapsed < duration;
+}
+
+bool voicecommuted(playerent *p)
+{
+    return p && p->ignored;
+}
+
 void renderaboveheadicon(playerent *p)
 {
-    int t = lastmillis-p->lastvoicecom;
-    if(!aboveheadiconsize || !p->lastvoicecom || t > aboveheadiconfadetime) return;
+    if(!aboveheadiconsize || !voicecomactive(p) || voicecommuted(p)) return;
     glPushMatrix();
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_BLEND);
@@ -422,7 +435,7 @@ void renderaboveheadicon(playerent *p)
     glRotatef(camera1->yaw-180, 0, 0, 1);
     glColor3f(1.0f, 0.0f, 0.0f);
     static Texture *tex = NULL;
-    if(!tex) tex = textureload("packages/misc/com.png");
+    if(!tex) tex = textureload("packages/misc/speaker.png");
     float s = aboveheadiconsize/100.0f;
     quad(tex->id, vec(s/2.0f, 0.0f, s), vec(s/-2.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f, 1.0f);
     glDisable(GL_BLEND);

@@ -7,11 +7,150 @@ VARP(networkdebug, 0, 0, 1);
 #define DEBUGCOND (networkdebug==1)
 
 extern bool watchingdemo;
+extern bool botrunner;
 extern string clientpassword;
 extern int ispaused;
 
+static const char *chatnamecolor(playerent *d)
+{
+    if(team_isspect(d->team)) return "\fg";
+    return m_teammode && team_isactive(d->team) ? (team_base(d->team) ? "\f1" : "\f3") : "\f5";
+}
+
 void *downloaddemomenu = NULL;
 static vector<mline> demo_mlines;
+static uint botmapchangeticks = 0;
+static bool botawaitingmapspawn = false;
+static uint botgreetingstart = 0, botgreetingdelay = 0;
+static uint botggstart = 0, botggdelay = 0;
+static uint botniceshotstart = 0, botniceshotdelay = 0;
+static uint botvoicecomstart = 0, botvoicecomdelay = 0;
+static bool botvoicecomcelebration = false, botfirstspawnvoicecom = false;
+
+static int botteammatecount()
+{
+    int count = 1;
+    if(!m_teammode || !team_isactive(player1->team)) return count;
+    loopv(players) if(players[i] && players[i] != player1 && team_isactive(players[i]->team) && team_base(players[i]->team) == team_base(player1->team)) count++;
+    return count;
+}
+
+static void schedulebotvoicecom(bool celebration)
+{
+    if(!botrunner || !multiplayer(NULL) || player1->clientnum < 0 || (m_teammode && !team_isactive(player1->team)) || rnd(botteammatecount())) return;
+    botvoicecomstart = SDL_GetTicks();
+    botvoicecomdelay = 1000 + rnd(2001);
+    botvoicecomcelebration = celebration;
+}
+
+static void sendbotvoicecom()
+{
+    struct voicecomchoice { int sound; const char *text; };
+    static const voicecomchoice teamstarts[] =
+    {
+        { S_GOGETEMBOYS, "Go get 'em boys!" },
+        { S_SPREADOUT, "Spread out" },
+        { S_STAYTOGETHER, "Stay together" },
+        { S_ONTHEMOVE2, "On the move" },
+        { S_IMATTACKING, "I'm attacking" },
+        { S_IMONDEFENSE, "I'm on defense" }
+    };
+    static const voicecomchoice flagstarts[] =
+    {
+        { S_DEFENDTHEFLAG, "Defend the flag" },
+        { S_RECOVERTHEFLAG, "Recover the flag" }
+    };
+    int sound;
+    const char *text;
+    bool publicvoicecom = false;
+    if(botvoicecomcelebration)
+    {
+        if(!rnd(2))
+        {
+            sound = S_YES;
+            text = "Yes!";
+        }
+        else if(m_teammode)
+        {
+            sound = S_WEDIDIT;
+            text = "We did it!";
+        }
+        else
+        {
+            sound = rnd(2) ? S_AWESOME1 : S_AWESOME2;
+            text = "Awesome!";
+            publicvoicecom = true;
+        }
+    }
+    else if(m_teammode)
+    {
+        if(m_flags_ && !rnd(3))
+        {
+            const voicecomchoice &choice = flagstarts[rnd(sizeof(flagstarts)/sizeof(flagstarts[0]))];
+            sound = choice.sound;
+            text = choice.text;
+        }
+        else
+        {
+            const voicecomchoice &choice = teamstarts[rnd(sizeof(teamstarts)/sizeof(teamstarts[0]))];
+            sound = choice.sound;
+            text = choice.text;
+        }
+    }
+    else
+    {
+        sound = S_COMEONMOVE;
+        text = "Come on, move";
+    }
+    addmsg(publicvoicecom ? SV_VOICECOM : SV_VOICECOMTEAM, "ri", sound);
+    string message;
+    if(m_teammode && !publicvoicecom) formatstring(message)("%%%s", text);
+    else copystring(message, text);
+    toserver(message);
+}
+
+void resetbotchat()
+{
+    botgreetingdelay = botggdelay = 0;
+    botniceshotdelay = 0;
+    botvoicecomdelay = 0;
+    botvoicecomcelebration = false;
+    botfirstspawnvoicecom = false;
+}
+
+void updatebotchat()
+{
+    if(!botrunner || !multiplayer(NULL) || player1->clientnum < 0) return;
+    uint now = SDL_GetTicks();
+    if(botgreetingdelay && now - botgreetingstart >= botgreetingdelay)
+    {
+        static const char *greetings[] = { "hi", "hello", "hey", "hi everyone", "hello everyone" };
+        string text;
+        copystring(text, greetings[rnd(5)]);
+        toserver(text);
+        botgreetingdelay = 0;
+    }
+    if(botggdelay && now - botggstart >= botggdelay)
+    {
+        static const char *messages[] = { "gg", "GG", "gg wp" };
+        string text;
+        copystring(text, messages[rnd(3)]);
+        toserver(text);
+        botggdelay = 0;
+    }
+    if(botniceshotdelay && now - botniceshotstart >= botniceshotdelay)
+    {
+        addmsg(SV_VOICECOM, "ri", S_NICESHOT);
+        string message = "Nice shot";
+        toserver(message);
+        botniceshotdelay = 0;
+    }
+    if(botvoicecomdelay && now - botvoicecomstart >= botvoicecomdelay)
+    {
+        if(botvoicecomcelebration || player1->state == CS_ALIVE) sendbotvoicecom();
+        botvoicecomdelay = 0;
+    }
+}
 
 packetqueue pktlogger;
 
@@ -397,6 +536,12 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 joining = getint(p);
                 player1->resetspec();
                 resetcamera();
+                if(botrunner && multiplayer(NULL))
+                {
+                    resetbotchat();
+                    botgreetingstart = SDL_GetTicks();
+                    botgreetingdelay = 3000 + rnd(2001);
+                }
                 break;
 
             case SV_CLIENT:
@@ -414,8 +559,13 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             case SV_VOICECOMTEAM:
             {
                 playerent *d = getclient(getint(p));
-                if(d) d->lastvoicecom = lastmillis;
                 int t = getint(p);
+                int duration = audiomgr.soundduration(t);
+                if(d)
+                {
+                    d->lastvoicecom = max(lastmillis, 1);
+                    d->lastvoicecomduration = duration;
+                }
                 if(!d || !(d->muted || d->ignored))
                 {
                     if ( voicecomsounds == 1 || (voicecomsounds == 2 && m_teammode) ) audiomgr.playsound(t, SP_HIGH);
@@ -425,11 +575,16 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             case SV_VOICECOM:
             {
                 int t = getint(p);
+                int duration = audiomgr.soundduration(t);
                 if(!d || !(d->muted || d->ignored))
                 {
                     if ( voicecomsounds == 1 ) audiomgr.playsound(t, SP_HIGH);
                 }
-                if(d) d->lastvoicecom = lastmillis;
+                if(d && d != player1)
+                {
+                    d->lastvoicecom = max(lastmillis, 1);
+                    d->lastvoicecomduration = duration;
+                }
                 break;
             }
 
@@ -444,8 +599,11 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 if(d->ignored) clientlogf("ignored: %s%s %s", colorname(d), type == SV_TEAMTEXT ? ":" : "", text);
                 else
                 {
-                    if(m_teammode || team_isspect(player1->team)) conoutf(type == SV_TEAMTEXTME ? "\f1%s %s" : "%s:\f1 %s", colorname(d), highlight(text));
-                    else conoutf(type == SV_TEAMTEXTME ? "\f0%s %s" : "%s:\f0 %s", colorname(d), highlight(text));
+                    const char *messagecolor = (m_teammode || team_isspect(player1->team)) && team_isactive(d->team)
+                        ? (team_base(d->team) ? "\f1" : "\f3")
+                        : "\f5";
+                    if(type == SV_TEAMTEXTME) chatoutf("%s%s%s %s", chatnamecolor(d), colorname(d), messagecolor, highlight(text));
+                    else chatoutf("%s%s\f5 :%s %s", chatnamecolor(d), colorname(d), messagecolor, highlight(text));
                 }
                 break;
             }
@@ -463,7 +621,8 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                     getstring(text, p);
                     filtertext(text, text, FTXT__CHAT);
                     if(d->ignored && d->clientrole != CR_ADMIN) clientlogf("ignored: %s%s %s", colorname(d), type == SV_TEXT ? ":" : "", text);
-                    else conoutf(type == SV_TEXTME ? "\f0%s %s" : "%s:\f0 %s", colorname(d), highlight(text));
+                    else if(type == SV_TEXTME) chatoutf("%s%s\f5 %s", chatnamecolor(d), colorname(d), highlight(text));
+                    else chatoutf("%s%s\f5 :\f5 %s", chatnamecolor(d), colorname(d), highlight(text));
                 }
                 else return;
                 break;
@@ -475,11 +634,11 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 filtertext(text, text, FTXT__CHAT);
                 playerent *s = getclient(src), *d = getclient(dst);
                 if(!s) break;
-                if(s == player1 && d) conoutf("to %s (PM):\f9 %s", colorname(d), highlight(text));
+                if(s == player1 && d) chatoutf("to %s (PM)\f5 : \f9 %s", colorname(d), highlight(text));
                 else if(s->ignored) clientlogf("ignored: pm %s %s", colorname(s), text);
                 else
                 {
-                    conoutf("%s (PM):\f9 %s", colorname(s), highlight(text));
+                    chatoutf("%s%s\f5 (PM) : \f9 %s", chatnamecolor(s), colorname(s), highlight(text));
                     lastpm = s->clientnum;
                     exechook(HOOK_SP_MP, "onPM", "%d [%s]", s->clientnum, text);
                 }
@@ -488,6 +647,15 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
 
             case SV_MAPCHANGE:
             {
+                if(botrunner)
+                {
+                    botmapchangeticks = SDL_GetTicks();
+                    botawaitingmapspawn = true;
+                    botggdelay = 0;
+                    botniceshotdelay = 0;
+                    botvoicecomdelay = 0;
+                    botfirstspawnvoicecom = false;
+                }
                 extern int spawnpermission;
                 spawnpermission = SP_SPECT;
                 getstring(text, p);
@@ -512,7 +680,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             }
 
             case SV_HUDMSG:
-                hudonlyf("Last man standing!");
+                hudonlyf("last man standing!");
                 break;
 
             case SV_ASSIST:
@@ -522,7 +690,7 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 if(helper)
                 {
                     helper->assists = assists;
-                    if(helper == player1) hudonlyf("+Assist");
+                    if(helper == player1) hudonlyf("+assist");
                 }
                 break;
             }
@@ -667,12 +835,21 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 player1->state = CS_ALIVE;
                 lastspawn = lastmillis;
                 findplayerstart(player1, false, arenaspawn);
+                if(botrunner && botawaitingmapspawn)
+                {
+                    conoutf("Bot spawned on %s after %u ms", getclientmap(), SDL_GetTicks() - botmapchangeticks);
+                    botawaitingmapspawn = false;
+                }
+                if(botrunner && multiplayer(NULL) && (m_arena || !botfirstspawnvoicecom))
+                {
+                    schedulebotvoicecom(false);
+                    if(!m_arena) botfirstspawnvoicecom = true;
+                }
                 arenaintermission = 0;
                 if(m_arena && !localwrongmap)
                 {
                     if(curpeer) closemenu(NULL);
                     resetkillfeed();
-                    conoutf("new round starting... fight!");
                     hudeditf(HUDMSG_TIMER, "FIGHT!");
                     if(m_botmode) BotManager.RespawnBots();
                 }
@@ -765,6 +942,11 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
                 target->armour = armour;
                 target->health = health;
                 dodamage(damage, target, actor, -1, type==SV_GIBDAMAGE, false);
+                if(botrunner && multiplayer(NULL) && target == player1 && actor != target && gun == GUN_SNIPER && type == SV_GIBDAMAGE && !intermission && !botniceshotdelay && !rnd(2))
+                {
+                    botniceshotstart = SDL_GetTicks();
+                    botniceshotdelay = 500 + rnd(1501);
+                }
                 actor->pstatdamage[gun]+=damage; //NEW
                 break;
             }
@@ -985,7 +1167,15 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             {
                 int curgamemillis = getint(p);
                 int curgamelimit = getint(p);
+                bool wasintermission = intermission;
                 timeupdate(curgamemillis, curgamelimit);
+                if(botrunner && multiplayer(NULL) && !joining && !wasintermission && intermission)
+                {
+                    botggstart = SDL_GetTicks();
+                    botggdelay = 1000 + rnd(2001);
+                    botvoicecomdelay = 0;
+                    if(islocalplayerwinner()) schedulebotvoicecom(true);
+                }
                 break;
             }
 
@@ -1054,14 +1244,25 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             {
                 int acn = getint(p);
                 playerent *alive = getclient(acn);
-                conoutf("the round is over! next round in 5 seconds...");
+                botvoicecomdelay = 0;
+                if(m_teammode)
+                {
+                    if(alive && team_isactive(player1->team) && team_base(alive->team) == team_base(player1->team)) schedulebotvoicecom(true);
+                }
+                else if(alive == player1) schedulebotvoicecom(true);
+                if(m_botmode && acn == -2) conoutf("the bots won the round, next round starting...");
+                else if(acn == -1) conoutf("no one won the round, next round starting...");
+                else if(m_teammode) conoutf("team \f%c%s\f5 won the round, next round starting...", team_base(alive->team) ? '1' : '3', team_string(alive->team));
+                else if(alive == player1) conoutf("you won the round, next round starting...");
+                else if(alive) conoutf("%s won the round, next round starting...", colorname(alive));
+                else conoutf("the round ended, next round starting...");
                 if(m_teammode && alive && team_isactive(player1->team) && team_base(alive->team) == team_base(player1->team))
                     audiomgr.playsound(S_KTFSCORE, SP_HIGHEST);
-                if(m_botmode && acn==-2) hudoutf("the bots have won the round!");
-                else if(acn==-1) hudoutf("everyone died!");
-                else if(m_teammode) hudoutf("team \f%c%s\f5 has won the round!", team_base(alive->team) ? '1' : '3', team_string(alive->team));
-                else if(alive==player1) hudoutf("you are the survivor!");
-                else hudoutf("%s is the survivor!", colorname(alive));
+                if(m_botmode && acn==-2) hudonlyf("the bots have won the round!");
+                else if(acn==-1) hudonlyf("everyone died!");
+                else if(m_teammode) hudonlyf("team \f%c%s\f5 has won the round!", team_base(alive->team) ? '1' : '3', team_string(alive->team));
+                else if(alive==player1) hudonlyf("you are the survivor!");
+                else hudonlyf("%s is the survivor!", colorname(alive));
                 arenaintermission = lastmillis;
                 break;
             }
@@ -1179,8 +1380,9 @@ void parsemessages(int cn, playerent *d, ucharbuf &p, bool demo = false)
             {
                 int sm = getint(p);
                 servstate.autoteam = sm & 1;
+                servstate.friendlyfire = !(sm & SERVERMODE_FRIENDLYFIRE_DISABLED);
                 servstate.mastermode = (sm >> 2) & MM_MASK;
-                servstate.matchteamsize = sm >> 4;
+                servstate.matchteamsize = (sm >> 4) & 0x03FFFFFF;
                 //if(sm & AT_SHUFFLE) playsound(TEAMSHUFFLE);    // TODO
                 break;
             }

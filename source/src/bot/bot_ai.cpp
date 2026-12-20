@@ -796,7 +796,8 @@ void CBot::MainAI()
     {
         vec cur = m_pMyEnt->o, prev = m_vWatchdogPos;
         cur.z = prev.z = 0;
-        if (m_eCurrentBotState == STATE_ENEMY || m_vWatchdogPos == g_vecZero || GetDistance(cur, prev) > 3.0f)
+        if (m_eCurrentBotState == STATE_ENEMY || m_bCalculatingAStarPath ||
+            m_vWatchdogPos == g_vecZero || GetDistance(cur, prev) > 3.0f)
         {
             m_vWatchdogPos = m_pMyEnt->o;
             m_iWatchdogTime = lastmillis;
@@ -827,60 +828,43 @@ void CBot::MainAI()
         else
             AddDebugText("Heading to debug goal...");
     }
-    bool ctfObjective = false;
     bool ctfRecoverOwnFlag = false;
     bool ctfDeliverEnemyFlag = false;
     bool ctfTakeEnemyFlag = false;
-    bool ctfCarryingEnemyFlag = false;
     if(m_ctf && team_isactive(m_pMyEnt->team))
     {
         flaginfo &ownflag = flaginfos[team_base(m_pMyEnt->team)];
         flaginfo &enemyflag = flaginfos[team_opposite(team_base(m_pMyEnt->team))];
-        ctfCarryingEnemyFlag = enemyflag.actor == m_pMyEnt;
         ctfRecoverOwnFlag = ownflag.state == CTFF_DROPPED;
-        ctfDeliverEnemyFlag = ctfCarryingEnemyFlag && !ctfRecoverOwnFlag;
-        ctfTakeEnemyFlag = enemyflag.state == CTFF_DROPPED && !ctfRecoverOwnFlag && !ctfDeliverEnemyFlag;
-        ctfObjective = ctfRecoverOwnFlag || ctfDeliverEnemyFlag || ctfTakeEnemyFlag;
+        ctfDeliverEnemyFlag = enemyflag.actor == m_pMyEnt && !ctfRecoverOwnFlag;
+        ctfTakeEnemyFlag = (enemyflag.state == CTFF_DROPPED || enemyflag.state == CTFF_INBASE) &&
+                           !ctfRecoverOwnFlag && !ctfDeliverEnemyFlag;
     }
 
-    if(ctfCarryingEnemyFlag)
-    {
-        if(CheckItems(25.0f, true))
-        {
-            CheckReload();
-            AddDebugText("CTF carrier seeking supplies");
-            LogDecision("CTF-SUPPLY", "seeking nearby health or armour");
-            m_eCurrentBotState = STATE_ENT;
-            return;
-        }
-    }
-
-    if (ctfObjective && HandleCTFObjectives())
-    {
-        CheckReload();
-        if (ctfRecoverOwnFlag)
-        {
-            AddDebugText("Recovering own flag");
-            LogDecision("CTF-RECOVER", "own flag dropped, recovering it before delivery");
-        }
-        else if (ctfTakeEnemyFlag)
-        {
-            AddDebugText("Taking enemy flag");
-            LogDecision("CTF-TAKE", "enemy flag dropped, navigating to pick it up");
-        }
-        else
-        {
-            AddDebugText("Delivering enemy flag");
-            LogDecision("DELIVER", "carrying enemy flag, heading to own base");
-        }
-        m_eCurrentBotState = STATE_SP;
-        return;
-    }
     playerent *ctfEnemy = BotManager.BotsShoot() ? GetCTFEnemy() : NULL;
     if (ctfEnemy)
         m_pMyEnt->enemy = ctfEnemy;
+    bool bEnemyVisible = BotManager.BotsShoot() && (ctfEnemy || FindEnemy());
 
-    if (BotManager.BotsShoot() && (ctfEnemy || FindEnemy())) // Combat
+    // Carrier: keep routing home while turning to shoot or knife a visible enemy
+    if (ctfDeliverEnemyFlag && bEnemyVisible && ShootWhileRouting(m_pMyEnt->enemy))
+    {
+        AddDebugText("Delivering enemy flag, engaging");
+        LogDecision("DELIVER", "carrying enemy flag, shooting %s while routing home", m_pMyEnt->enemy->name);
+        m_eCurrentBotState = STATE_SP;
+        return;
+    }
+
+    // Non-carrier: go kill the enemy carrier by routing to the enemy base where it returns our flag
+    if (!ctfDeliverEnemyFlag && ctfEnemy && ShootWhileRouting(ctfEnemy))
+    {
+        AddDebugText("Routing to enemy base, engaging carrier");
+        LogDecision("CTF-CARRIER", "shooting enemy carrier %s while routing to enemy base", ctfEnemy->name);
+        m_eCurrentBotState = STATE_SP;
+        return;
+    }
+
+    if (bEnemyVisible) // Combat
     {
         CheckReload();
         CheckScope();
@@ -904,10 +888,20 @@ void CBot::MainAI()
     else if (HandleCTFObjectives())
     {
         CheckReload();
-        if (ctfTakeEnemyFlag)
+        if (ctfRecoverOwnFlag)
+        {
+            AddDebugText("Recovering own flag");
+            LogDecision("CTF-RECOVER", "own flag dropped, recovering it");
+        }
+        else if (ctfDeliverEnemyFlag)
+        {
+            AddDebugText("Delivering enemy flag");
+            LogDecision("DELIVER", "carrying enemy flag, heading to own base");
+        }
+        else if (ctfTakeEnemyFlag)
         {
             AddDebugText("Taking enemy flag");
-            LogDecision("CTF-TAKE", "enemy flag dropped, navigating to pick it up");
+            LogDecision("CTF-TAKE", "seeking enemy flag");
         }
         else
         {
@@ -1020,6 +1014,26 @@ void CBot::MainAI()
             m_pMyEnt->move = 1;
         }
     }
+}
+
+// Keeps the CTF route running while aiming and firing at a target.
+// Movement is computed from the current facing, so strafing follows the route even while turned to the enemy.
+bool CBot::ShootWhileRouting(playerent *target)
+{
+    bool bRouting = HandleCTFObjectives();
+    m_pMyEnt->enemy = target; // HandleCTFObjectives clears the enemy, the combat fallback still needs it
+    if (!bRouting)
+        return false;
+
+    vec routePoint = m_pCurrentWaypoint ? m_pCurrentWaypoint->pNode->v_origin : m_vGoal;
+
+    CheckReload();
+    ChoosePreferredWeapon();
+    ShootEnemy();
+
+    if (routePoint != g_vecZero && GetDistance(routePoint) > 2.5f)
+        SetMoveDir(GetDirection(GetViewAngles(), m_pMyEnt->o, routePoint), false);
+    return true;
 }
 
 void CBot::DoCombatNav()

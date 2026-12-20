@@ -49,6 +49,12 @@ CONTENT
 
 See the file 'changelog.txt' in your cube/bot folder.
 
+Standalone ac_bot.exe clients greet the server 3-5 seconds after joining and
+send a random "gg", "GG", or "gg wp" 1-3 seconds after the game ends. On a
+sniper headshot, they have a 50% chance to send the public "Nice shot"
+voicecom and its accompanying text. These use the normal server chat and
+voicecom rules; the built-in local bots are unaffected.
+
 
 
 
@@ -304,6 +310,8 @@ Saves the waypoints to a file.
 wpload
 Loads waypoints from a file, only handy when you want to undo your changes.(Waypoints will
 be loaded automaticly when a map is started).
+Waypoint files without an embedded map name are matched by filename; ensure that such a file
+belongs to the current map. Invalid files are rejected; on map startup, waypoints are generated instead.
 
 
 wpclear

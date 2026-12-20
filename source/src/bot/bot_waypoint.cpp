@@ -160,8 +160,10 @@ bool CWaypointClass::LoadWaypoints(const char *fileName)
           {
                header.szMapName[sizeof(header.szMapName)-1] = 0;
 
-               if (strcmp(header.szMapName, m_szMapName) == 0)
+               if (!header.szMapName[0] || strcmp(header.szMapName, m_szMapName) == 0)
                {
+                     if (!header.szMapName[0])
+                          conoutf("Waypoint file has no map name; using filename %s", szWPFileName);
                      long fileSize = bfp->size();
                      if (fileSize < long(sizeof(header)) || header.iWPCount < 0)
                           return RejectWaypointLoad(this, bfp);
@@ -2641,7 +2643,7 @@ bool CBot::AStar()
 
      static int iMaxCycles;
      static int iCurrentCycles;
-     static short newg;
+     static int newg;
      static waypoint_s *n, *n2;
      static TLinkedList<node_s *>::node_s *pPath = NULL;
      static bool bPathFailed;
@@ -2760,7 +2762,7 @@ bool CBot::AStar()
                     return true;
                }
 
-               newg = n->g[0] + (short)AStarCost(n, n2);
+               newg = n->g[0] + (int)AStarCost(n, n2);
 
                if ((n2->g[0] <= newg) && (n2->bIsOpen[0] || n2->bIsClosed[0]))
                {
@@ -2774,7 +2776,7 @@ bool CBot::AStar()
 
                if (!n2->bIsOpen[0])
                {
-                    m_AStarOpenList[0].AddEntry(n2, n2->g[1] + GetDistance(n2->pNode->v_origin,
+                    m_AStarOpenList[0].AddEntry(n2, n2->g[0] + GetDistance(n2->pNode->v_origin,
                                                  m_pCurrentGoalWaypoint->pNode->v_origin));
                     n2->bIsOpen[0] = true;
                }
@@ -2862,7 +2864,7 @@ bool CBot::AStar()
                          return true;
                     }
 
-                    newg = n->g[1] + (short)AStarCost(n, n2);
+                    newg = n->g[1] + (int)AStarCost(n, n2);
 
                     if ((n2->g[1] <= newg) && (n2->bIsOpen[1] || n2->bIsClosed[1]))
                     {
@@ -3170,6 +3172,39 @@ waypoint_s *CBot::GetNearestTriggerWaypoint(vec v_src, float flRange)
      return pNearest;
 }
 
+void CBot::AddWaypoint(node_s *pNode)
+{
+     m_CTFOutboundRoute.DeleteAllNodes();
+     m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+     m_bCTFOutboundRouteSaved = false;
+     short x, y;
+     WaypointClass.GetNodeIndexes(pNode->v_origin, &x, &y);
+     waypoint_s *pWP = new waypoint_s;
+     pWP->pNode = pNode;
+     m_WaypointList[x][y].AddNode(pWP);
+}
+
+void CBot::DelWaypoint(node_s *pNode)
+{
+     short x, y;
+     WaypointClass.GetNodeIndexes(pNode->v_origin, &x, &y);
+     TLinkedList<waypoint_s *>::node_s *p = m_WaypointList[x][y].GetFirst();
+     while(p)
+     {
+          if (p->Entry->pNode == pNode)
+          {
+               m_CTFOutboundRoute.DeleteAllNodes();
+               m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+               m_bCTFOutboundRouteSaved = false;
+               ResetWaypointVars();
+               delete p->Entry;
+               m_WaypointList[x][y].DeleteNode(p);
+               return;
+          }
+          p = p->next;
+     }
+}
+
 // Makes a waypoint list for this bot based on the list from WaypointClass
 void CBot::SyncWaypoints()
 {
@@ -3177,6 +3212,10 @@ void CBot::SyncWaypoints()
      TLinkedList<node_s *>::node_s *p;
 
      // Clean everything first
+     m_CTFOutboundRoute.DeleteAllNodes();
+     m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+     m_bCTFOutboundRouteSaved = false;
+     ResetWaypointVars();
      for (x=0;x<MAX_MAP_GRIDS;x++)
      {
           for (y=0;y<MAX_MAP_GRIDS;y++)
@@ -3209,7 +3248,7 @@ void CBot::SyncWaypoints()
 }
 
 #ifdef WP_FLOOD
-waypoint_s *CBot::GetNearestFloodWP(vec v_origin, float flRange)
+waypoint_s *CBot::GetNearestFloodWP(vec v_origin, float flRange, bool bAllowVisible)
 {
      TLinkedList<waypoint_s *>::node_s *p;
      waypoint_s *pNearest = NULL;
@@ -3248,7 +3287,8 @@ waypoint_s *CBot::GetNearestFloodWP(vec v_origin, float flRange)
                     flDist = GetDistance(v_origin, p->Entry->pNode->v_origin);
                     if ((flDist < flNearestDist) && (flDist <= flRange))
                     {
-                         if (navtraversable(v_origin, p->Entry->pNode->v_origin))
+                         if ((bAllowVisible && ::IsVisible(v_origin, p->Entry->pNode->v_origin, NULL)) ||
+                             navtraversable(v_origin, p->Entry->pNode->v_origin))
                          {
                               pNearest = p->Entry;
                               flNearestDist = flDist;

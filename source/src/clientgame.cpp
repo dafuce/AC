@@ -22,7 +22,7 @@ COMMAND(mode, "i");
 
 bool intermission = false;
 int arenaintermission = 0;
-struct serverstate servstate = { 0 };
+struct serverstate servstate = { 0, 0, 0, true };
 
 playerent *player1 = newplayerent();          // our client
 static botent *clientbotplayer1 = NULL;
@@ -435,7 +435,15 @@ COMMANDF(getmode, "i", (int *acr) { result(modestr(gamemode, *acr != 0)); });
 
 void deathstate(playerent *pl)
 {
-    if(pl==player1) resetquickactions();
+    if(pl==player1)
+    {
+        resetquickactions();
+        if(botrunner && m_mp(gamemode) && pl->state == CS_ALIVE)
+        {
+            pl->setnextprimary(GUN_CARBINE + rnd(5));
+            addmsg(SV_PRIMARYWEAP, "ri", pl->nextprimweap->type);
+        }
+    }
     pl->deathpos = pl->o;
     pl->state = CS_DEAD;
     pl->spectatemode = SM_DEATHCAM;
@@ -784,6 +792,7 @@ void updateworld(int curtime, int lastmillis)        // main game update loop
     movebounceents();
     moveotherplayers();
     gets2c();
+    if(botrunner) updatebotchat();
     showrespawntimer();
     updateautomaticteammatespectating();
 
@@ -1081,23 +1090,23 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
     if(pl==act)
     {
         killfeedoutf("\f5%s suicided%s", pname, pl==player1 ? "!" : "");
-        if(pl == player1) hudonlyf("You suicided");
+        if(pl == player1) hudonlyf("you suicided");
     }
     else if(isteam(pl->team, act->team))
     {
         killfeedkill(aname, pname, gun, true, gib);
-        if(pl == player1) hudonlyf("Teammate %s killed you", aname);
+        if(pl == player1) hudonlyf("teammate %s fragged you", aname);
     }
     else
     {
         killfeedkill(aname, pname, gun, false, gib);
         if(pl == player1)
         {
-            hudonlyf("%s killed you", aname);
+            hudonlyf("%s fragged you", aname);
         }
         else if(act == player1)
         {
-            hudonlyf("You killed %s", pname);
+            hudonlyf("you fragged %s", pname);
         }
     }
 
@@ -1114,7 +1123,7 @@ void dokill(playerent *pl, playerent *act, bool gib, int gun)
     {
         fragstreak++;
         if(fragstreak % 5 == 0)
-            hudonlyf("You're on a %d frag streak!", fragstreak);
+            hudonlyf("you're on a %d frag streak!", fragstreak);
     }
 
     if(gib)

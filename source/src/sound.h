@@ -443,6 +443,7 @@ public:
     void playsoundname(char *s, const vec *loc, int vol);
     void playsoundc(int n, physent *p = NULL, int priority = SP_NORMAL);
     void sound(int n);
+    int soundduration(int n);
     int findsound(const char *name, int vol, vector<soundconfig> &sounds);
     void detachsounds(class playerent *owner);
 

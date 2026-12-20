@@ -586,7 +586,7 @@ int *numteamclients(int exclude = -1)
 
 int sendservermode(bool send = true)
 {
-    int sm = (sg->autoteam ? AT_ENABLED : AT_DISABLED) | ((sg->mastermode & MM_MASK) << 2) | (sg->matchteamsize << 4);
+    int sm = (sg->autoteam ? AT_ENABLED : AT_DISABLED) | (sg->friendlyfire ? 0 : SERVERMODE_FRIENDLYFIRE_DISABLED) | ((sg->mastermode & MM_MASK) << 2) | (sg->matchteamsize << 4);
     if(send) sendf(-1, 1, "ri2", SV_SERVERMODE, sm);
     return sm;
 }
@@ -1641,7 +1641,7 @@ void checkitemspawns(int);
 
 void awardarenaround(int team)
 {
-    if(gamemode != GMODE_TEAMSURVIVOR && gamemode != GMODE_TEAMONESHOTONEKILL) return;
+    if(gamemode != GMODE_TEAMSURVIVOR && gamemode != GMODE_TEAMONESHOTONEKILL && gamemode != GMODE_TEAMLSS) return;
     if(!team_isactive(team)) return;
     int scoreteam = team_base(team);
     sg->roundscores[scoreteam]++;

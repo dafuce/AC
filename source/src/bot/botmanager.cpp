@@ -58,7 +58,7 @@ void CBotManager::ThinkClient()
     }
     if (!m_pClientBot)
     {
-        m_pClientBot = new CACBot;
+        m_pClientBot = new CACBot();
         m_pClientBot->m_pMyEnt = getclientbotplayer();
         m_pClientBot->Spawn();
         m_pClientBot->m_iLastBotUpdate = 0;
@@ -66,12 +66,6 @@ void CBotManager::ThinkClient()
         m_pClientBot->m_sSkillNr = m_sBotSkill;
         m_pClientBot->m_pBotSkill = &m_BotSkills[m_sBotSkill];
         m_pClientBot->SyncWaypoints();
-        m_iClientWaypointCount = WaypointClass.m_iWaypointCount;
-    }
-    if (m_pClientBot && m_iClientWaypointCount != WaypointClass.m_iWaypointCount)
-    {
-        m_pClientBot->SyncWaypoints();
-        m_iClientWaypointCount = WaypointClass.m_iWaypointCount;
     }
     if (m_teammode && player1->team == TEAM_SPECT && lastmillis >= m_iClientTeamRequest)
     {
@@ -367,7 +361,17 @@ void CBotManager::EndMap()
 void CBotManager::BeginMap(const char *szMapName)
 {
     EndMap(); // End previous map
-    m_iClientWaypointCount = -1;
+    if (m_pClientBot)
+    {
+        m_pClientBot->ResetWaypointVars();
+        m_pClientBot->m_pTargetEnt = NULL;
+        m_pClientBot->m_pHuntTarget = NULL;
+        m_pClientBot->m_pPrevEnemy = NULL;
+        m_pClientBot->m_pMyEnt->enemy = NULL;
+        m_pClientBot->m_vGoal = m_pClientBot->m_vWaterGoal = g_vecZero;
+        m_pClientBot->m_eCurrentBotState = STATE_NORMAL;
+        while(!m_pClientBot->m_UnreachableEnts.Empty()) delete m_pClientBot->m_UnreachableEnts.Pop();
+    }
 
     WaypointClass.Init();
     WaypointClass.SetMapName(szMapName);
@@ -413,25 +417,8 @@ void CBotManager::LetBotsHear(int n, vec *loc)
 // Notify all bots of a new waypoint
 void CBotManager::AddWaypoint(node_s *pNode)
 {
-    if (bots.length())
-    {
-        short x, y;
-        waypoint_s *pWP;
-
-        loopv(bots)
-        {
-            if (!bots[i] || !bots[i]->pBot) continue;
-
-            pWP = new waypoint_s;
-            pWP->pNode = pNode;
-            WaypointClass.GetNodeIndexes(pNode->v_origin, &x, &y);
-            bots[i]->pBot->m_WaypointList[x][y].AddNode(pWP);
-
-#ifndef RELEASE_BUILD
-            if (!bots[i]->pBot->GetWPFromNode(pNode)) condebug("Error adding bot wp!");
-#endif
-        }
-    }
+    if (m_pClientBot) m_pClientBot->AddWaypoint(pNode);
+    loopv(bots) if (bots[i] && bots[i]->pBot) bots[i]->pBot->AddWaypoint(pNode);
 
     CalculateMaxAStarCount();
 }
@@ -439,33 +426,8 @@ void CBotManager::AddWaypoint(node_s *pNode)
 // Notify all bots of a deleted waypoint
 void CBotManager::DelWaypoint(node_s *pNode)
 {
-    if (bots.length())
-    {
-        short x, y;
-        TLinkedList<waypoint_s *>::node_s *p;
-
-        loopv(bots)
-        {
-            if (!bots[i] || !bots[i]->pBot) continue;
-
-            WaypointClass.GetNodeIndexes(pNode->v_origin, &x, &y);
-            p = bots[i]->pBot->m_WaypointList[x][y].GetFirst();
-
-            while(p)
-            {
-                if (p->Entry->pNode == pNode)
-                {
-                    if (bots[i]->pBot->m_pCurrentWaypoint ||
-                        bots[i]->pBot->m_pCurrentGoalWaypoint)
-                        bots[i]->pBot->ResetWaypointVars();
-                    delete p->Entry;
-                    bots[i]->pBot->m_WaypointList[x][y].DeleteNode(p);
-                    break;
-                }
-                p = p->next;
-            }
-        }
-    }
+    if (m_pClientBot) m_pClientBot->DelWaypoint(pNode);
+    loopv(bots) if (bots[i] && bots[i]->pBot) bots[i]->pBot->DelWaypoint(pNode);
 
     CalculateMaxAStarCount();
 }
@@ -932,7 +894,7 @@ botent *CBotManager::CreateBot(const char *team, const char *skill, const char *
     if (!m) return NULL;
     loopi(NUMGUNS) m->ammo[i] = m->mag[i] = 0;
     m->lifesequence = 0;
-    m->pBot = new CACBot;
+    m->pBot = new CACBot();
     m->type = ENT_BOT;
     m->pBot->m_pMyEnt = m;
     m->pBot->m_iLastBotUpdate = 0;

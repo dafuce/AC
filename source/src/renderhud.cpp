@@ -142,9 +142,62 @@ struct teamnametagvisibility
 
 VARP(showteammatenametags, 0, 1, 1);
 
+static void drawplayernametag(playerent *pl, float scale, int r, int g, int b, int alpha)
+{
+    vec head(pl->o);
+    head.z += pl->aboveeye + 0.15f;
+    vec4 clip;
+    mvpmatrix.transform(head, clip);
+    if(clip.w <= 0 || clip.x < -clip.w || clip.x > clip.w || clip.y < -clip.w || clip.y > clip.w || clip.z < -clip.w || clip.z > clip.w) return;
+
+    float sx = (clip.x / clip.w + 1.0f) * VIRTW / 2.0f;
+    float sy = (1.0f - clip.y / clip.w) * VIRTH / 2.0f;
+    int namewidth = text_width(pl->name);
+    glPushMatrix();
+    glTranslatef(sx, sy - FONTH*scale - 4.0f, 0);
+    glScalef(scale, scale, 1.0f);
+    if(pl != player1 && voicecomactive(pl) && !voicecommuted(pl))
+    {
+        static Texture *voicecomicon = NULL;
+        if(!voicecomicon) voicecomicon = textureload("packages/misc/speaker.png");
+        glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBindTexture(GL_TEXTURE_2D, voicecomicon->id);
+        glColor4ub(255, 255, 255, alpha);
+        float iconx = -namewidth/2.0f - FONTH - 2.0f;
+        glBegin(GL_TRIANGLE_STRIP);
+        glTexCoord2f(0, 0); glVertex2f(iconx, 0);
+        glTexCoord2f(1, 0); glVertex2f(iconx + FONTH, 0);
+        glTexCoord2f(0, 1); glVertex2f(iconx, FONTH);
+        glTexCoord2f(1, 1); glVertex2f(iconx + FONTH, FONTH);
+        glEnd();
+        glPopAttrib();
+    }
+    draw_text(pl->name, -namewidth/2, 0, r, g, b, alpha);
+    glPopMatrix();
+}
+
+static void drawoverviewnametag(playerent *pl)
+{
+    int r = 255, g = 255, b = 255;
+    if(m_teammode)
+    {
+        if(team_base(pl->team) == TEAM_RVSF)
+        {
+            r = 112;
+            g = 176;
+        }
+        else g = b = 96;
+    }
+    drawplayernametag(pl, 0.45f, r, g, b, 255);
+}
+
 static void drawteammatenametags()
 {
-    if(!showteammatenametags || !m_teammode || !team_isactive(player1->team)) return;
+    bool overview = player1->isspectating() && player1->spectatemode == SM_OVERVIEW;
+    if(intermission || (!overview && (!showteammatenametags || !m_teammode || !team_isactive(player1->team)))) return;
 
     static teamnametagvisibility visibility[MAXCLIENTS];
     const int visibilitycheckinterval = 50, visibilitygrace = 200, visibilityfade = 250;
@@ -158,6 +211,12 @@ static void drawteammatenametags()
     {
         playerent *pl = players[i];
         if(!pl || pl == player1) continue;
+        if(overview)
+        {
+            if(pl->state != CS_ALIVE || !team_isactive(pl->team)) continue;
+            drawoverviewnametag(pl);
+            continue;
+        }
         if(pl->clientnum < 0 || pl->clientnum >= MAXCLIENTS) continue;
 
         teamnametagvisibility &vis = visibility[pl->clientnum];
@@ -194,21 +253,13 @@ static void drawteammatenametags()
         if(timehidden < 0 || timehidden >= visibilitygrace + visibilityfade) continue;
         int alpha = timehidden <= visibilitygrace ? 255 : int(255.0f * (1.0f - float(timehidden - visibilitygrace) / visibilityfade));
 
-        vec head(pl->o);
-        head.z += pl->aboveeye + 0.15f;
-        vec4 clip;
-        mvpmatrix.transform(head, clip);
-        if(clip.w <= 0 || clip.x < -clip.w || clip.x > clip.w || clip.y < -clip.w || clip.y > clip.w || clip.z < -clip.w || clip.z > clip.w) continue;
-
-        float sx = (clip.x / clip.w + 1.0f) * VIRTW / 2.0f;
-        float sy = (1.0f - clip.y / clip.w) * VIRTH / 2.0f;
         float distance = camera1->o.dist(pl->o);
         float scale = clamp(14.0f / max(distance, 1.0f), 0.35f, 0.85f);
-        glPushMatrix();
-        glTranslatef(sx, sy - FONTH*scale - 4.0f, 0);
-        glScalef(scale, scale, 1.0f);
-        draw_text(pl->name, -text_width(pl->name)/2, 0, 255, 255, 255, alpha);
-        glPopMatrix();
+        drawplayernametag(pl, scale, 255, 255, 255, alpha);
+    }
+    if(overview && player1->state == CS_ALIVE && team_isactive(player1->team))
+    {
+        drawoverviewnametag(player1);
     }
 
     glMatrixMode(GL_PROJECTION);
@@ -234,6 +285,14 @@ void drawctficon(float x, float y, float s, int col, int row, float ts, int alph
     {
         if(ctftex) drawicon(ctftex, x, y, s, col, row, ts);
     }
+}
+
+void drawteamscoreicon(float x, float y, float s, int team)
+{
+    static Texture *tex = NULL;
+    if(!tex) tex = textureload("packages/misc/baseicons.png", 3);
+    int col = team + ((m_lms || m_osok || m_lss) ? 2 : 0);
+    if(tex) drawicon(tex, x, y, s, col, 1, 1/4.0f);
 }
 
 VARP(votealpha, 0, 255, 255);
@@ -481,6 +540,7 @@ void drawhitmarker()
 }
 
 VARP(hidedamageindicator, 0, 0, 1);
+VARP(hidegrenadeindicator, 0, 0, 1);
 VARP(damageindicatorsize, 0, 200, 10000);
 VARP(damageindicatordist, 0, 500, 10000);
 VARP(damageindicatortime, 1, 1000, 10000);
@@ -522,6 +582,70 @@ void drawdmgindicator(playerent *p)
         glPopMatrix();
     }
     glEnable(GL_TEXTURE_2D);
+}
+
+void drawgrenadeindicators(playerent *p)
+{
+    if(hidegrenadeindicator || !p || p->state != CS_ALIVE || (p != player1 && (!player1->isspectating() || getclient(player1->followplayercn) != p))) return;
+
+    static Texture *grenadeicon = NULL;
+    if(!grenadeicon) grenadeicon = textureload("packages/misc/grenade_indicator.png", 3, true, false);
+
+    glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    loopv(bounceents)
+    {
+        bounceent *b = bounceents[i];
+        if(!b || b->bouncetype != BT_NADE) continue;
+        grenadeent *nade = static_cast<grenadeent *>(b);
+        playerent *owner = nade->owner;
+        if(!owner || !nade->applyphysics()) continue;
+        if(owner != p && m_mp(gamemode) && !servstate.friendlyfire && isteam(owner->team, p->team)) continue;
+
+        vec playerpos(p->o);
+        playerpos.z += (p->aboveeye - p->eyeheight) / 2;
+        float distance = playerpos.dist(nade->o);
+        if(distance >= EXPDAMRAD || int(guns[GUN_GRENADE].damage * (1 - distance / EXPDAMRAD)) <= 0) continue;
+
+        vec direction(nade->o);
+        direction.sub(p->o);
+        float rotation = 180.0f - p->yaw - direction.anglexy();
+        glPushMatrix();
+        glTranslatef(VIRTW/2, VIRTH/2, 0);
+        glRotatef(rotation, 0, 0, 1);
+        glTranslatef(0, (float)-damageindicatordist, 0);
+
+        glDisable(GL_TEXTURE_2D);
+        glColor4ub(255, 255, 255, 255);
+        glBegin(GL_TRIANGLE_STRIP);
+        glVertex2f(20, 50);
+        glVertex2f(0, 0);
+        glVertex2f(0, 40);
+        glVertex2f(-20, 50);
+        glEnd();
+        glPopMatrix();
+
+        if(grenadeicon && grenadeicon != notexture)
+        {
+            glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D, grenadeicon->id);
+            float iconheight = 52.0f, iconwidth = iconheight * grenadeicon->xs / grenadeicon->ys;
+            glPushMatrix();
+            glTranslatef(VIRTW/2, VIRTH/2, 0);
+            glRotatef(rotation, 0, 0, 1);
+            glTranslatef(0, (float)-damageindicatordist + 80.0f, 0);
+            glRotatef(-rotation, 0, 0, 1);
+            glBegin(GL_TRIANGLE_STRIP);
+            glTexCoord2f(0, 0); glVertex2f(-iconwidth/2, -iconheight/2);
+            glTexCoord2f(1, 0); glVertex2f(iconwidth/2, -iconheight/2);
+            glTexCoord2f(0, 1); glVertex2f(-iconwidth/2, iconheight/2);
+            glTexCoord2f(1, 1); glVertex2f(iconwidth/2, iconheight/2);
+            glEnd();
+            glPopMatrix();
+        }
+    }
+    glPopAttrib();
 }
 
 VARP(hidektfindicator, 0, 0, 1);
@@ -655,11 +779,18 @@ struct hudmessages : consolebuffer<hudline>
         glLoadIdentity();
         glOrtho(0, VIRTW*0.9f, VIRTH*0.9f, 0, -1, 1);
         int dispmillis = arenaintermission ? 6000 : 3000;
+        const float textscale = 0.75f;
         loopi(min(conlines.length(), 3)) if(totalmillis-conlines[i].millis<dispmillis)
         {
             cline &c = conlines[i];
             int tw = text_width(c.line);
-            draw_text(c.line, int(tw > VIRTW*0.9f ? 0 : (VIRTW*0.9f-tw)/2), int(((VIRTH*0.9f)/4*3)+FONTH*i+pow((totalmillis-c.millis)/(float)dispmillis, 4)*VIRTH*0.9f/4.0f));
+            int x = int(tw*textscale > VIRTW*0.9f ? 0 : (VIRTW*0.9f-tw*textscale)/2);
+            int y = int(((VIRTH*0.9f)/4*3)+FONTH*i+pow((totalmillis-c.millis)/(float)dispmillis, 4)*VIRTH*0.9f/4.0f);
+            glPushMatrix();
+            glTranslatef(x, y, 0);
+            glScalef(textscale, textscale, 1);
+            draw_text(c.line, 0, 0);
+            glPopMatrix();
         }
         glPopMatrix();
     }
@@ -1113,11 +1244,11 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
             const char *message = NULL;
             int r = 255, g = 0, b = 0;
             bool noammo = !p->weaponsel->mag && !p->weaponsel->ammo;
-            if(noammo) message = "No ammo";
-            else if(!mag && (reloading || p->weaponsel->ammo > 0)) message = "Reload";
+            if(noammo) message = "no ammo";
+            else if(!mag && (reloading || p->weaponsel->ammo > 0)) message = "reload";
             else if(mag > 0 && p->weaponsel->ammo > 0 && mag * 5 <= p->weaponsel->info.magsize)
             {
-                message = "Reload";
+                message = "reload";
                 g = b = 255;
             }
 
@@ -1138,6 +1269,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
 
     // glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // without below condition it was always set in drawdmgindicator()
     if(damageindicatorplayer == p || (is_spect && getclient(player1->followplayercn) == damageindicatorplayer)) drawdmgindicator(p);
+    drawgrenadeindicators(p);
 
     if(p->state==CS_ALIVE && !hidehudequipment) drawequipicons(p);
 
@@ -1174,6 +1306,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
     extern gmenu *curmenu;
     if(!is_spect && !editmode && !watchingdemo && !command && curmenu == scoremenu) r_accuracy(commandh);
     if(!hideconsole) renderconsole();
+    renderchatbox();
     renderkillfeed();
     formatstring(enginestateinfo)("%d %d %d %d %d", curfps, lod_factor(), nquads, curvert, xtraverts);
 
@@ -1281,7 +1414,7 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
 
         if(curvote && curvote->millis >= totalmillis && !(hidevote == 1 && curvote->localplayervoted && curvote->result == VOTE_NEUTRAL))
         {
-            const int left = 2 * HUDPOS_X_BOTTOMLEFT, top = VIRTH;
+            const int left = 2 * HUDPOS_X_BOTTOMLEFT, top = VIRTH - 1100;
             defformatstring(str)("%s called a vote:", curvote->owner ? colorname(curvote->owner) : "");
             draw_text(str, left, top + 240, 255, 255, 255, votealpha);
             draw_text(curvote->desc, left, top + 320, 255, 255, 255, votealpha);
@@ -1301,13 +1434,13 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
                     formatstring(str)("\f3vote %s", curvote->result == VOTE_YES ? "PASSED" : "FAILED");
                     draw_text(str, left, top + 560, 255, 255, 255, votealpha);
                     break;
-            }
-        }
-    }
-    //else draw_textf("%c%d here F1/F2 will be praised during a vote", 20*2, VIRTH+560, '\f', 0); // see position (left/top) setting in block above
+			}
+		}
+	}
+	//else draw_textf("%c%d here F1/F2 will be praised during a vote", 20*2, VIRTH-1100+560, '\f', 0); // see position (left/top) setting in block above
 
-    if(menu) rendermenu();
-    else if(command)
+	if(menu) rendermenu();
+	else if(command)
 	{
 		int offsetx = 40 + ((editmode && (showeditingsettings >= 2 || keepshowingeditingsettingstill)) ? ((showeditingsettings == 2 && keepshowingeditingsettingstill == 0) ? 2*VIRTW/32 : VIRTW/4) : 0);
 		renderdoc(offsetx, VIRTH, max(commandh*2 - VIRTH, 0));
@@ -1436,7 +1569,8 @@ void gl_drawhud(int w, int h, int curfps, int nquads, int curvert, bool underwat
             {
                 int scoreteam = m_teammode ? (i ? playerteam ^ 1 : playerteam) : i;
                 bool inbase = flaginfos[scoreteam].state == CTFF_INBASE || offs;
-                drawctficon(teamscorex + i*(teamscoreiconsize + teamscoregap), teamscoretop, teamscoreiconsize, scoreteam + (inbase || flagscorehudtransparency == 2 ? 0 : 2), offs / 2, 1/4.0f, inbase || !flagscorehudtransparency ? 255 : 100);
+                if(m_flags_) drawctficon(teamscorex + i*(teamscoreiconsize + teamscoregap), teamscoretop, teamscoreiconsize, scoreteam + (inbase || flagscorehudtransparency == 2 ? 0 : 2), offs / 2, 1/4.0f, inbase || !flagscorehudtransparency ? 255 : 100);
+                else drawteamscoreicon(teamscorex + i*(teamscoreiconsize + teamscoregap), teamscoretop, teamscoreiconsize, scoreteam);
                 if(m_teammode)
                 {
                     defformatstring(count)("\f%c%d", scoreteam ? '1' : '3', scores[scoreteam + offs]);

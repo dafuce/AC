@@ -210,6 +210,24 @@ int audiomanager::findsound(const char *name, int vol, vector<soundconfig> &soun
     return -1;
 }
 
+int audiomanager::soundduration(int n)
+{
+    if(nosound || !gamesounds.inrange(n)) return 0;
+    sbuffer *buf = gamesounds[n].buf;
+    if(!buf || (!buf->id && !buf->load())) return 0;
+
+    ALint size = 0, frequency = 0, channels = 0, bits = 0;
+    alclearerr();
+    alGetBufferi(buf->id, AL_SIZE, &size);
+    alGetBufferi(buf->id, AL_FREQUENCY, &frequency);
+    alGetBufferi(buf->id, AL_CHANNELS, &channels);
+    alGetBufferi(buf->id, AL_BITS, &bits);
+    if(ALERR || size <= 0 || frequency <= 0 || channels <= 0 || bits <= 0) return 0;
+
+    double bytespersecond = double(frequency) * channels * (bits / 8);
+    return int(size * 1000.0 / bytespersecond + 0.5);
+}
+
 int audiomanager::addsound(const char *name, int vol, int maxuses, bool loop, vector<soundconfig> &sounds, bool load, int audibleradius)
 {
     if(nosound) return -1;
@@ -460,7 +478,13 @@ void voicecom(char *sound, char *text)
                 playvc = false;
             }
         }
-        if(voicecomsounds > 0 && playvc) audiomgr.playsound(s, SP_HIGH);
+        if(playvc)
+        {
+            int duration = audiomgr.soundduration(s);
+            player1->lastvoicecom = max(lastmillis, 1);
+            player1->lastvoicecomduration = duration;
+            if(voicecomsounds > 0) audiomgr.playsound(s, SP_HIGH);
+        }
         last = lastmillis;
     }
 }

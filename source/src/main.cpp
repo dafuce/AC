@@ -118,7 +118,9 @@ VARF(scr_h, SCR_MINH, -1, SCR_MAXH, initwarning("screen resolution"));
 VARF(depthbits, 0, 0, 32, initwarning("depth-buffer precision"));
 VARF(stencilbits, 0, 0, 32, initwarning("stencil-buffer precision"));
 VARF(fsaa, -1, -1, 16, initwarning("anti-aliasing"));
-VARF(vsync, -1, -1, 1, initwarning("vertical sync"));
+VARF(vsync, -1, 1, 1, initwarning("vertical sync"));
+static bool vsyncfallback = false;
+extern int maxfps;
 
 VAR(desktopw, 1, 0, 0); // resolution of desktop (assumed to be maximum resolution)
 VAR(desktoph, 1, 0, 0);
@@ -660,7 +662,12 @@ void setupscreen(int &useddepthbits, int &usedfsaa)
         if(fsaa>0 && (config&4)==0) conoutf("%dx anti-aliasing not supported - disabling", fsaa);
     }
 
-    if(vsync>=0) SDL_GL_SetSwapInterval(vsync);
+    vsyncfallback = false;
+    if(vsync>=0 && SDL_GL_SetSwapInterval(vsync)<0 && vsync)
+    {
+        vsyncfallback = true;
+        conoutf("VSync could not be enabled (%s); capping FPS at 144", SDL_GetError());
+    }
 
     updatescreensize();
 
@@ -726,17 +733,18 @@ VARFP(maxfps, 0, 200, 1000, if(maxfps && maxfps < 25) maxfps = 25);
 
 void limitfps(int &millis, int curmillis)
 {
-    if(!maxfps) return;
+    int limit = vsyncfallback && (!maxfps || maxfps > 144) ? 144 : maxfps;
+    if(!limit) return;
     static int fpserror = 0;
-    int delay = 1000/maxfps - (millis-curmillis);
+    int delay = 1000/limit - (millis-curmillis);
     if(delay < 0) fpserror = 0;
     else
     {
-        fpserror += 1000%maxfps;
-        if(fpserror >= maxfps)
+        fpserror += 1000%limit;
+        if(fpserror >= limit)
         {
             ++delay;
-            fpserror -= maxfps;
+            fpserror -= limit;
         }
         if(delay > 0)
         {
@@ -747,6 +755,14 @@ void limitfps(int &millis, int curmillis)
 }
 
 int lowfps = 30, highfps = 40;
+
+float fpslod(float fps)
+{
+    int fallbacktarget = maxfps && maxfps < 144 ? maxfps : 144;
+    int low = vsyncfallback ? fallbacktarget : lowfps;
+    int high = vsyncfallback ? fallbacktarget : highfps;
+    return fps<low ? fps/low : (fps>high ? fps/high : 1.0f);
+}
 
 void fpsrange(int *low, int *high)
 {
@@ -1644,7 +1660,7 @@ if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
         computeraytable(camera1->o.x, camera1->o.y, dynfov());
         if(frames>3 && !minimized)
         {
-            gl_drawframe(screenw, screenh, fps<lowfps ? fps/lowfps : (fps>highfps ? fps/highfps : 1.0f), fps, elapsed);
+            gl_drawframe(screenw, screenh, fpslod(fps), fps, elapsed);
             if(frames>4) SDL_GL_SwapWindow(screen);
         }
 
@@ -1655,7 +1671,7 @@ if(dbgf) { fprintf(dbgf, "[bot-debug] logging enabled\n"); fclose(dbgf); }
             // in the screenshot regardless of which frame buffer is current
             if(!minimized)
             {
-                gl_drawframe(screenw, screenh, fps<lowfps ? fps/lowfps : (fps>highfps ? fps/highfps : 1.0f), fps, elapsed);
+                gl_drawframe(screenw, screenh, fpslod(fps), fps, elapsed);
             }
             addsleep(0, "screenshot");
             needsautoscreenshot = false;

@@ -24,8 +24,8 @@
 // -n1    // custom server description prefix
 // -n2    // custom server description suffix
 // -f     // port, 1..65534, default 28763
--c12     // max client number, 1..16, default 6
-// -D     // number of demos to keep in RAM, default 5
+-c 12     // max client number, 1..16, default 6
+//-D 1     // number of demos to keep in RAM, default 5
 // -Y     // 32-byte private server key (you should maybe include that from another config file and remove it from the server after startup)
 // -m     // masterserver URL (no parameter uses default URL), if not set, the server will be LAN-only
 
@@ -40,7 +40,7 @@
 // change these, if you don't like the defaults:
 
 // -k     // kickthreshold, -1..-100, default -5
-// -kA    // kickthreshold (in seconds) for being AFK, > 30, default 45
+-kA 999   // kickthreshold (in seconds) for being AFK, > 30, default 45
 // -kB    // time in minutes a banned player will stay banned, default 20
 // -y     // banthreshold, -1..-100, default -6
 // -H     // server logfile path, default logs/
@@ -52,7 +52,7 @@
 // -G     // server geoip file, default config/geoip.cfg
 // -K     // server nickname blacklist file, default config/nicknameblacklist.cfg
 // -g     // server forbidden words file, default config/forbidden.cfg
--q0    // friendly fire: 0 disables team damage, 1 enables it (default 1; restart required)
+-q 0    // friendly fire: 0 disables team damage, 1 enables it (default 1; restart required)
 // -P     // permission string (read docs/commandline.html)
           //    k vote to kick players
           //    b vote to ban players (and remove bans)
@@ -89,9 +89,9 @@
 // -V     // verbose logging (enable this via commandline, until you're sure, there are no errors in your config left)
 // -C     // import commandline options from file (can be used recursively)
 // -l     // If set to 0, disable game status logging from server logs
-// -T     // Add timestamps to every line of the console and file logs.
-// -LF    // Sets the logging level for file logs (0..5), default 2 (Win & Mac) or 5 (Linux)
-// -LS    // Sets the logging level for syslog logging (0..5), default 2 (Linux) or 5 (Win & Mac)
+-T     // Add timestamps to every line of the console and file logs.
+-LF 5    // Sets the logging level for file logs (0..5), default 2 (Win & Mac) or 5 (Linux)
+-LS 5    // Sets the logging level for syslog logging (0..5), default 2 (Linux) or 5 (Win & Mac)
           //    The following levels can be selected (-LF & -LS):
           //    0  DEBUG: logs all messages
           //    1  VERBOSE: logs all messages of level VERBOSE and above (same as console log, when using the -V switch)

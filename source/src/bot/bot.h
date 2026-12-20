@@ -198,6 +198,9 @@ public:
      waypoint_s *m_pCurrentGoalWaypoint;
      vec m_vGoal;
      waypoint_s *m_pPrevWaypoints[5];
+      TLinkedList<waypoint_s *> m_CTFOutboundRoute;
+      waypoint_s *m_pCTFOutboundStart, *m_pCTFOutboundGoal;
+      bool m_bCTFOutboundRouteSaved;
      int m_iRandomWaypointTime;
      float m_fPrevWaypointDistance;
      int m_iLookForWaypointTime;
@@ -245,6 +248,7 @@ public:
      bool CheckHunt(void);
      bool HuntEnemy(void);
      void DoCombatNav(void);
+     bool ShootWhileRouting(playerent *target);
      void MainAI(void);
      bool CheckStuck(void);
      char m_szLastDecision[48];
@@ -300,10 +304,12 @@ public:
      waypoint_s *GetNearestWaypoint(float flRange) { return GetNearestWaypoint(m_pMyEnt->o, flRange); };
      waypoint_s *GetNearestTriggerWaypoint(vec v_src, float flRange);
 #ifdef WP_FLOOD
-     waypoint_s *GetNearestFloodWP(vec v_origin, float flRange);
+     waypoint_s *GetNearestFloodWP(vec v_origin, float flRange, bool bAllowVisible = false);
      waypoint_s *GetNearestFloodWP(float flRange) { return GetNearestFloodWP(m_pMyEnt->o, flRange); };
      waypoint_s *GetNearestTriggerFloodWP(vec v_origin, float flRange);
 #endif
+     void AddWaypoint(node_s *pNode);
+     void DelWaypoint(node_s *pNode);
      void SyncWaypoints(void);
 
      friend class CBotManager;
@@ -351,7 +357,6 @@ class CBotManager
      float m_fReAddBotDelay;
      CBot *m_pClientBot;
      int m_iClientTeamRequest;
-     int m_iClientWaypointCount;
 
      void LoadBotNamesFile(void);
      const char *GetBotName(void);
@@ -368,7 +373,7 @@ public:
      botent *m_pBotToView;
 
      // Construction
-      CBotManager(void) { m_bInit = true; m_bBotsShoot = true; m_bIdleBots = false; m_fReAddBotDelay = -1.0f; m_pClientBot = NULL; m_iClientTeamRequest = 0; m_iClientWaypointCount = -1; };
+      CBotManager(void) { m_bInit = true; m_bBotsShoot = true; m_bIdleBots = false; m_fReAddBotDelay = -1.0f; m_pClientBot = NULL; m_iClientTeamRequest = 0; };
 
      // Destruction
      ~CBotManager(void);

@@ -138,6 +138,7 @@ extern void keypress(int keycode, int scancode, bool isdown, SDL_Keymod mod = KM
 extern int rendercommand(int x, int y, int w);
 extern void renderconsole();
 extern void renderkillfeed();
+extern void renderchatbox();
 extern void killfeedoutf(const char *s, ...) PRINTFARGS(1, 2);
 extern void killfeedkill(const char *actor, const char *victim, int gun, bool teammate, bool gib);
 extern void resetkillfeed();
@@ -181,7 +182,7 @@ extern void rendermenu();
 extern bool menuvisible();
 extern void menureset(void *menu);
 extern void menuitemmanual(void *menu, char *text, char *action = NULL, color *bgcolor = NULL, const char *desc = NULL);
-extern void menuimagemanual(void *menu, const char *filename1, const char *filename2, char *text, char *action = NULL, color *bgcolor = NULL, const char *desc = NULL);
+extern void menuimagemanual(void *menu, const char *filename1, const char *filename2, char *text, char *action = NULL, color *bgcolor = NULL, const char *desc = NULL, bool showpreview = true, bool overlayimage = false);
 extern void menutitlemanual(void *menu, const char *title);
 extern bool needscoresreorder;
 extern void menuheader(void *menu, char *header, char *footer, bool heap = false);
@@ -392,6 +393,8 @@ struct packetqueue
 // rendergl
 extern glmatrixf mvmatrix, projmatrix, clipmatrix, mvpmatrix, invmvmatrix, invmvpmatrix;
 extern void resetcamera();
+extern bool voicecomactive(playerent *p);
+extern bool voicecommuted(playerent *p);
 
 extern void gl_checkextensions();
 extern void gl_init(int w, int h, int depth, int fsaa);
@@ -540,6 +543,8 @@ extern bool multiplayer(const char *op = "");
 extern bool allowedittoggle();
 extern void sendpackettoserv(int chan, ENetPacket *packet);
 extern void gets2c();
+extern void resetbotchat();
+extern void updatebotchat();
 extern void c2sinfo(playerent *d);
 extern void c2skeepalive();
 extern void neterr(const char *s);
@@ -564,7 +569,7 @@ extern int sessionid;
 extern int gametimecurrent;
 extern int gametimemaximum;
 extern int lastgametimeupdate;
-struct serverstate { int autoteam; int mastermode; int matchteamsize; void reset() { autoteam = mastermode = matchteamsize = 0; }};
+struct serverstate { int autoteam; int mastermode; int matchteamsize; bool friendlyfire; void reset() { autoteam = mastermode = matchteamsize = 0; friendlyfire = true; }};
 extern struct serverstate servstate;
 extern int hitmarkertime;
 extern color hitmarkercolor;
@@ -638,6 +643,7 @@ struct discscore { int team, flags, frags, assists, deaths; char name[MAXNAMELEN
 extern vector<discscore> discscores;
 extern void showscores(bool on);
 extern void renderscores(void *menu, bool init);
+extern bool islocalplayerwinner();
 extern const char *asciiscores(bool destjpg = false);
 extern void consolescores();
 extern void calcteamscores(int scores[4]);
@@ -1008,6 +1014,7 @@ extern void loadcertdir();     // load all certs in "config/certs"
 
 // console
 extern void conoutf(const char *s, ...) PRINTFARGS(1, 2);
+extern void chatoutf(const char *s, ...) PRINTFARGS(1, 2);
 
 // command
 extern bool persistidents;

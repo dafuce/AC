@@ -33,6 +33,7 @@ public:
      virtual bool DoSPStuff(void);
       virtual bool HandleCTFObjectives(void);
      virtual playerent *GetCTFEnemy(void);
+      void CacheCTFOutboundRoute(void);
 
      virtual void Spawn(void);
 };

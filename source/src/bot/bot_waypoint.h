@@ -77,7 +77,7 @@ struct node_s
 struct waypoint_s
 {
      node_s *pNode;
-     short g[2];
+     int g[2];
      waypoint_s *pParent[2];
      bool bIsOpen[2], bIsClosed[2];
 

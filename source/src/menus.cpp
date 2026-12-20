@@ -259,8 +259,10 @@ struct mitemimagemanual : mitemmanual
 {
     Texture *image;
     font *altfont;
+    bool showpreview;
+    bool overlayimage;
 
-    mitemimagemanual(gmenu *parent, const char *filename, const char *altfontname, char *text, char *action, char *hoveraction, color *bgcolor, const char *desc = NULL) : mitemmanual(parent, text, action, hoveraction, bgcolor, desc)
+    mitemimagemanual(gmenu *parent, const char *filename, const char *altfontname, char *text, char *action, char *hoveraction, color *bgcolor, const char *desc = NULL, bool showpreview = true, bool overlayimage = false) : mitemmanual(parent, text, action, hoveraction, bgcolor, desc), showpreview(showpreview), overlayimage(overlayimage)
     {
         image = filename ? textureload(filename, 3) : NULL;
         altfont = altfontname ? getfont(altfontname) : NULL;
@@ -268,7 +270,7 @@ struct mitemimagemanual : mitemmanual
     virtual ~mitemimagemanual() {}
     virtual int width()
     {
-        if(image && *text != '\t') return (FONTH*image->xs)/image->ys + FONTH/2 + mitemmanual::width();
+        if(image && !overlayimage && *text != '\t') return (FONTH*image->xs)/image->ys + FONTH/2 + mitemmanual::width();
         return mitemmanual::width();
     }
     virtual void render(int x, int y, int w)
@@ -282,7 +284,7 @@ struct mitemimagemanual : mitemmanual
                 xs = (FONTH*image->xs)/image->ys;
                 framedquadtexture(image->id, x, y, xs, FONTH, 0, 255, true);
             }
-            draw_text(text, !image || *text == '\t' ? x : x+xs + FONTH/2, y, c, c, c);
+            draw_text(text, !image || *text == '\t' || overlayimage ? x : x+xs + FONTH/2, y, c, c, c);
             if(altfont && strchr(text, '\a'))
             {
                 char *r = newstring(text), *re, *l = r;
@@ -297,7 +299,7 @@ struct mitemimagemanual : mitemmanual
                 }
                 delete[] r;
             }
-            if(image && isselection() && !hidebigmenuimages && image->ys > FONTH)
+            if(image && showpreview && isselection() && !hidebigmenuimages && image->ys > FONTH)
             {
                 w += FONTH;
                 int xs = (2 * VIRTW - w) / 5, ys = (xs * image->ys) / image->xs;
@@ -845,10 +847,10 @@ void menuitemmanual(void *menu, char *text, char *action, color *bgcolor, const 
     m.items.add(new mitemmanual(&m, text, action, NULL, bgcolor, desc));
 }
 
-void menuimagemanual(void *menu, const char *filename, const char *altfontname, char *text, char *action, color *bgcolor, const char *desc)
+void menuimagemanual(void *menu, const char *filename, const char *altfontname, char *text, char *action, color *bgcolor, const char *desc, bool showpreview, bool overlayimage)
 {
     gmenu &m = *(gmenu *)menu;
-    m.items.add(new mitemimagemanual(&m, filename, altfontname, text, action, NULL, bgcolor, desc));
+    m.items.add(new mitemimagemanual(&m, filename, altfontname, text, action, NULL, bgcolor, desc, showpreview, overlayimage));
 }
 
 void menutitlemanual(void *menu, const char *title)

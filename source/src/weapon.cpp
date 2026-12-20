@@ -215,31 +215,25 @@ COMMAND(quicknadethrow, "d");
 
 void quickknifeattack(bool on)
 {
-    if(!on || player1->state != CS_ALIVE) return;
+    if(!on || player1->state != CS_ALIVE || player1->weaponchanging) return;
     if(quicknadepending) resetquicknade();
     weapon *knife = player1->weapons[GUN_KNIFE];
     if(!knife) return;
     if(quickknife)
     {
-        if(player1->weaponsel == knife) player1->attacking = true;
+        if(player1->weaponsel == knife && !knife->modelattacking()) player1->attacking = true;
         return;
     }
     if(player1->weaponsel == knife)
     {
-        if(player1->weaponchanging && player1->nextweaponsel != knife)
-        {
-            player1->nextweaponsel = knife;
-            player1->weaponchanging = 0;
-            addmsg(SV_WEAPCHANGE, "ri", knife->type);
-        }
+        if(knife->modelattacking()) return;
         attack(true);
         return;
     }
 
-    quickknifewasweapon = player1->weaponchanging && player1->nextweaponsel != knife
-        ? player1->nextweaponsel
-        : player1->weaponsel;
     cancelplayerreload();
+    if(!player1->weaponsel->deselectable() || player1->weaponsel->modelattacking()) return;
+    quickknifewasweapon = player1->weaponsel;
     quickknife = true;
     quickknifepending = true;
     player1->attacking = false;
@@ -689,6 +683,7 @@ vector<hitmsg> hits;
 
 void hit(int damage, playerent *d, playerent *at, const vec &vel, int gun, bool gib, int info)
 {
+    if(m_mp(gamemode) && !servstate.friendlyfire && d != at && isteam(d->team, at->team)) return;
     if(d==player1 || d->type==ENT_BOT || !m_mp(gamemode)) d->hitpush(damage, vel, at, gun);
 
     if(at == player1 && d != player1)

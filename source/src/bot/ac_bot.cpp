@@ -67,6 +67,10 @@ void CACBot::Spawn()
 
      m_vGoal = m_vWaterGoal = g_vecZero;
 
+      m_CTFOutboundRoute.DeleteAllNodes();
+      m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+      m_bCTFOutboundRouteSaved = false;
+
      ResetWaypointVars();
 }
 

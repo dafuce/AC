@@ -11,6 +11,35 @@
 #include "cube.h"
 #include "bot.h"
 
+void CACBot::CacheCTFOutboundRoute()
+{
+    if(m_bCTFOutboundRouteSaved || m_bCalculatingAStarPath || m_AStarNodeList.Empty() ||
+       !m_pCTFOutboundStart || !m_pCTFOutboundGoal || m_pCurrentGoalWaypoint != m_pCTFOutboundGoal)
+        return;
+
+    m_CTFOutboundRoute.DeleteAllNodes();
+    waypoint_s *pLast = m_pCTFOutboundStart;
+    m_CTFOutboundRoute.AddNode(pLast);
+
+    TLinkedList<waypoint_s *>::node_s *p = m_AStarNodeList.GetFirst();
+    while(p)
+    {
+        if(p->Entry != pLast)
+        {
+            m_CTFOutboundRoute.AddNode(p->Entry);
+            pLast = p->Entry;
+        }
+        p = p->next;
+    }
+
+    if(pLast != m_pCTFOutboundGoal)
+        m_CTFOutboundRoute.AddNode(m_pCTFOutboundGoal);
+
+    m_bCTFOutboundRouteSaved = m_CTFOutboundRoute.NodeCount() > 1;
+    if(m_bCTFOutboundRouteSaved)
+        LogDecision("CTF-ROUTECACHE", "saved %d waypoints for the return route", m_CTFOutboundRoute.NodeCount());
+}
+
 bool CACBot::HandleCTFObjectives()
 {
     if(!m_ctf || !m_pMyEnt || !team_isactive(m_pMyEnt->team)) return false;
@@ -32,6 +61,10 @@ bool CACBot::HandleCTFObjectives()
     else if(enemyflag.state == CTFF_DROPPED || enemyflag.state == CTFF_INBASE)
     {
 		goal = enemyflag.pos; // Capture enemy flag dropped or in base
+    }
+    else if(ownflag.state == CTFF_STOLEN && ownflag.actor)
+    {
+        goal = enemyflag.pos; // Our flag is carried away, its carrier is heading to the enemy base
     }
     else
     {
@@ -65,19 +98,70 @@ bool CACBot::HandleCTFObjectives()
         return true;
     }
 
-    waypoint_s *current = GetNearestWaypoint(15.0f);
-    waypoint_s *target = GetNearestWaypoint(goal, 40.0f);
+    if(carrying && m_bCTFOutboundRouteSaved && m_pCTFOutboundStart && m_pCTFOutboundGoal &&
+       m_CTFOutboundRoute.NodeCount() > 1 &&
+       GetDistance(m_pCTFOutboundGoal->pNode->v_origin) <= 8.0f &&
+       IsVisible(m_pCTFOutboundGoal->pNode->v_origin))
+    {
+        waypoint_s *pReturnStart = m_pCTFOutboundStart;
+        waypoint_s *pReturnGoal = m_pCTFOutboundGoal;
+        ResetWaypointVars();
+        SetCurrentWaypoint(pReturnGoal);
+        SetCurrentGoalWaypoint(pReturnStart);
+        for(TLinkedList<waypoint_s *>::node_s *p = m_CTFOutboundRoute.GetLast(); p; p = p->prev)
+            m_AStarNodeList.AddNode(p->Entry);
+
+        m_CTFOutboundRoute.DeleteAllNodes();
+        m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+        m_bCTFOutboundRouteSaved = false;
+        m_vGoal = goal;
+        LogDecision("CTF-RETURN-CACHED", "reversing the outbound route to the own flag base");
+    }
+
+    if(m_pCurrentGoalWaypoint && m_pCurrentWaypoint && m_vGoal == goal)
+    {
+        m_pMyEnt->enemy = NULL;
+        m_pTargetEnt = NULL;
+        m_pMyEnt->pitch = 0;
+        bool bHeadingToGoal = HeadToGoal();
+        if(!carrying && ownflag.state != CTFF_DROPPED)
+            CacheCTFOutboundRoute();
+        if(bHeadingToGoal)
+        {
+            if(!m_bCalculatingAStarPath && m_iWaypointHeadPauseTime < lastmillis)
+                m_pMyEnt->move = 1;
+            return true;
+        }
+
+        // Route no longer usable (e.g. a reversed cached route): replan from the nearest waypoints right away
+        ResetWaypointVars();
+        m_iLookForWaypointTime = 0;
+    }
+
+    if(m_iLookForWaypointTime > lastmillis) return false;
+    waypoint_s *current = m_pCurrentWaypoint && CurrentWPIsValid() ? m_pCurrentWaypoint : NULL;
+    if(!current) current = GetNearestWaypoint(15.0f);
+    if(!current) current = GetNearestWaypoint(40.0f);
+    if(!current) current = GetNearestWaypoint(80.0f);
+    if(!current) current = GetNearestWaypoint(160.0f);
 #ifdef WP_FLOOD
     if(!current) current = GetNearestFloodWP(40.0f);
     if(!current) current = GetNearestFloodWP(80.0f);
-    if(!target) target = GetNearestFloodWP(goal, 80.0f);
-    if(!target) target = GetNearestFloodWP(goal, 160.0f);
+    if(!current) current = GetNearestFloodWP(160.0f);
+    if(!current) current = GetNearestFloodWP(m_pMyEnt->o, 160.0f, true);
+#endif
+
+    waypoint_s *target = GetNearestWaypoint(approachGoal, 40.0f);
+#ifdef WP_FLOOD
+    if(!target) target = GetNearestFloodWP(approachGoal, 80.0f);
+    if(!target) target = GetNearestFloodWP(approachGoal, 160.0f);
 #endif
     if(!current || !target)
     {
         LogDecision("CTF-NOWP", "no waypoint: current=%d target=%d goal=(%.0f,%.0f,%.0f) own=%d enemy=%d", current ? 1 : 0, target ? 1 : 0,
                     goal.x, goal.y, goal.z, ownflag.state, enemyflag.state);
         m_pMyEnt->move = 0;
+        m_iLookForWaypointTime = lastmillis + 250;
         return false;
     }
 
@@ -94,16 +178,29 @@ bool CACBot::HandleCTFObjectives()
         ResetWaypointVars();
         SetCurrentWaypoint(current);
         SetCurrentGoalWaypoint(target);
+        m_CTFOutboundRoute.DeleteAllNodes();
+        m_pCTFOutboundStart = m_pCTFOutboundGoal = NULL;
+        m_bCTFOutboundRouteSaved = false;
+        if(!carrying && ownflag.state != CTFF_DROPPED)
+        {
+            m_pCTFOutboundStart = current;
+            m_pCTFOutboundGoal = target;
+        }
     }
 
     m_pMyEnt->pitch = 0;
-    if(HeadToGoal())
+    bool bHeadingToGoal = HeadToGoal();
+    if(!carrying && ownflag.state != CTFF_DROPPED)
+        CacheCTFOutboundRoute();
+    if(bHeadingToGoal)
     {
-        m_pMyEnt->move = 1;
+        if(!m_bCalculatingAStarPath && m_iWaypointHeadPauseTime < lastmillis)
+            m_pMyEnt->move = 1;
         return true;
     }
 
     ResetWaypointVars();
+    m_iLookForWaypointTime = lastmillis + 250;
     LogDecision("CTF-ROUTEFAIL", "HeadToGoal false (arrived or path failed), dist to goal=%.1f", GetDistance(goal));
     return false;
 }

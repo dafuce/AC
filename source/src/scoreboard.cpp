@@ -29,6 +29,8 @@ VARFP(sc_lag,       -1,  4, 100, needscoresreorder = true);
 VARFP(sc_clientnum, -1,  5, 100, needscoresreorder = true);
 VARFP(sc_name,       0,  6, 100, needscoresreorder = true);
 
+static int scoreassistspriority() { return m_teammode ? sc_assists : -1; }
+
 struct coldata
 {
     int priority;
@@ -55,9 +57,11 @@ struct sline
     string s;
     color *bgcolor;
     char textcolor;
+    bool speakericon;
+    bool speakermuted;
     vector<coldata> cols;
 
-    sline() : bgcolor(NULL), textcolor(0) { copystring(s, ""); }
+    sline() : bgcolor(NULL), textcolor(0), speakericon(false), speakermuted(false) { copystring(s, ""); }
 
     void addcol(int priority, const char *format = NULL, ...) PRINTFARGS(3, 4)
     {
@@ -75,7 +79,9 @@ struct sline
     {
         if(s[0] == '\0')
         {
-            if(textcolor) formatstring(s)("\f%c", textcolor);
+            if(!cols.length() && !textcolor) return s;
+            concatstring(s, "   ");
+            if(textcolor) concatformatstring(s, "\f%c", textcolor);
             cols.sort(sortcolumns);
             loopv(cols)
             {
@@ -196,7 +202,7 @@ void renderdiscscores(int team)
         if(m_flags_) line.addcol(sc_flags, "%d", d.flags);
         line.addcol(sc_frags, "%d", d.frags);
         line.addcol(sc_deaths, "%d", d.deaths);
-        line.addcol(sc_assists, "%d", d.assists);
+        line.addcol(scoreassistspriority(), "%d", d.assists);
         line.addcol(sc_ratio, "%.2f", SCORERATIO(d.frags, d.deaths));
         line.addcol(sc_lag, "%s", clag);
         line.addcol(sc_clientnum, "DISC");
@@ -220,15 +226,17 @@ void renderscore(playerent *d)
         if(multiplayer(NULL)) formatstring(lagping)("%s/%s", colorpj(d->plag), colorping(d->ping));
         else formatstring(lagping)("%d/%d", d->plag, d->ping);
     }
-    const char *ign = d->ignored ? " (ignored)" : (d->muted ? " (muted)" : "");
+    const char *ign = d->muted ? " (muted)" : "";
     sline &line = scorelines.add();
+    line.speakericon = voicecomactive(d) || (d != player1 && d->ignored);
+    line.speakermuted = d != player1 && d->ignored;
     if(team_isspect(d->team)) line.textcolor = '4';
     line.bgcolor = d==player1 ? &localplayerc : NULL;
 
     if(m_flags_) line.addcol(sc_flags, "%d", d->flagscore);
     line.addcol(sc_frags, "%d", d->frags);
     line.addcol(sc_deaths, "%d", d->deaths);
-    line.addcol(sc_assists, "%d", d->assists);
+    line.addcol(scoreassistspriority(), "%d", d->assists);
     line.addcol(sc_ratio, "%.2f", SCORERATIO(d->frags, d->deaths));
     if(multiplayer(NULL) || watchingdemo) line.addcol(sc_lag, "%s", lagping);
 
@@ -265,7 +273,7 @@ void renderteamscore(teamscore *t)
     if(m_flags_) line.addcol(sc_flags, "%d", t->flagscore);
     line.addcol(sc_frags, "%d", t->frags);
     line.addcol(sc_deaths, "%d", t->deaths);
-    line.addcol(sc_assists, "%d", t->assists);
+    line.addcol(scoreassistspriority(), "%d", t->assists);
     line.addcol(sc_ratio, "%.2f", SCORERATIO(t->frags, t->deaths));
     if(multiplayer(NULL) || watchingdemo) line.addcol(sc_lag);
     int n = t->teammembers.length();
@@ -289,12 +297,12 @@ void reorderscorecolumns()
     if(m_flags_) sscore.addcol(sc_flags, "flags");
     sscore.addcol(sc_frags, "frags");
     sscore.addcol(sc_deaths, "deaths");
-    sscore.addcol(sc_assists, "assists");
+    sscore.addcol(scoreassistspriority(), "assists");
     sscore.addcol(sc_ratio, "ratio");
     if(multiplayer(NULL) || watchingdemo) sscore.addcol(sc_lag, "pj/ping");
     sscore.addcol(sc_clientnum, "cn");
     sscore.addcol(sc_name, "name");
-    copystring(scoreboardtitle, sscore.getcols());
+    formatstring(scoreboardtitle)("   %s", sscore.getcols());
     menutitlemanual(scoremenu, scoreboardtitle);
 }
 
@@ -426,7 +434,7 @@ void renderscores(void *menu, bool init)
     }
 
     menureset(menu);
-    loopv(scorelines) menuimagemanual(menu, NULL, "radaricons", scorelines[i].getcols(), NULL, scorelines[i].bgcolor);
+    loopv(scorelines) menuimagemanual(menu, scorelines[i].speakericon ? (scorelines[i].speakermuted ? "packages/misc/speaker_muted.png" : "packages/misc/speaker.png") : NULL, "radaricons", scorelines[i].getcols(), NULL, scorelines[i].bgcolor, NULL, false, true);
     menuheader(menu, modeline, serverline);
 
     // update server stats
@@ -524,6 +532,34 @@ const char *asciiscores(bool destjpg)
 void consolescores()
 {
     printf("%s\n", asciiscores());
+}
+
+bool islocalplayerwinner()
+{
+    if(!player1 || team_isspect(player1->team)) return false;
+
+    vector<playerent *> scores;
+    if(!watchingdemo) scores.add(player1);
+    loopv(players) if(players[i]) scores.add(players[i]);
+    scores.sort(scorecmp);
+    discscores.sort(discscorecmp);
+
+    if(m_teammode)
+    {
+        if(!team_isactive(player1->team)) return false;
+        teamscore teamscores[2] = { teamscore(TEAM_CLA), teamscore(TEAM_RVSF) };
+        loopv(scores) if(scores[i]->team != TEAM_SPECT) teamscores[team_base(scores[i]->team)].addplayer(scores[i]);
+        loopv(discscores) if(discscores[i].team != TEAM_SPECT) teamscores[team_base(discscores[i].team)].addscore(discscores[i]);
+
+        int cla = m_flags_ ? teamscores[TEAM_CLA].flagscore : teamscores[TEAM_CLA].frags;
+        int rvsf = m_flags_ ? teamscores[TEAM_RVSF].flagscore : teamscores[TEAM_RVSF].frags;
+        if(cla == rvsf) return false;
+        return team_base(player1->team) == (cla > rvsf ? TEAM_CLA : TEAM_RVSF);
+    }
+
+    if(scores.empty() || scores[0] != player1) return false;
+    int top = m_flags_ ? scores[0]->flagscore : scores[0]->frags;
+    return scores.length() == 1 || top != (m_flags_ ? scores[1]->flagscore : scores[1]->frags);
 }
 
 void winners()

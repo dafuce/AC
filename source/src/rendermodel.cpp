@@ -1059,7 +1059,7 @@ void updateclientname(playerent *d)
 
 void renderclientp(playerent *d)
 {
-    if(!d) return;
+    if(!d || intermission) return;
     int team = team_base(d->team);
     const char *cs = NULL, *skinbase = SKINBASE, *teamname = team_basestring(team);
     int skinid = 1 + d->skin();

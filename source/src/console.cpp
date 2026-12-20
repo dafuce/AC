@@ -20,7 +20,7 @@ static Texture *killfeedicon(int gun, bool gib)
         int special = gun == GUN_SNIPER ? 0 : 1;
         if(!killfeedspecialicons[special])
         {
-            const char *filename = special == 0 ? "headshot" : "shotgun_splatter";
+            const char *filename = special == 0 ? "sniper_headshot" : "shotgun_splatter";
             defformatstring(pathname)("packages/misc/killfeed/png/%s.png", filename);
             Texture *icon = textureload(pathname, 3, true, false);
             if(!icon || icon == notexture) return NULL;
@@ -46,6 +46,7 @@ VARP(conalpha, 0, 255, 255);
 VAR(conopen, 1, 0, 0);
 VAR(numconlines, 0, 0, 1);
 VARP(killfeed, 0, 1, 1);
+VARP(standalonechatbox, 0, 1, 1);
 
 struct console : consolebuffer<cline>
 {
@@ -223,6 +224,48 @@ struct killfeedconsole : consolebuffer<killfeedentry>
 
 static killfeedconsole killfeedbuffer;
 
+struct chatconsole : consolebuffer<cline>
+{
+    chatconsole() : consolebuffer<cline>(100) {}
+
+    void addline(const char *sf)
+    {
+        consolebuffer<cline>::addline(sf, totalmillis);
+    }
+
+    void render()
+    {
+        if(!standalonechatbox || conlines.empty()) return;
+
+        int width = VIRTW/3;
+        int x = 2*CONSPAD + FONTH/3;
+        int killfeedheight = min(FONTH*consize, VIRTH*2 - 2*CONSPAD - 2*FONTH/3);
+        int bottom = VIRTH + killfeedheight + 2*FONTH - 2*FONTH/3 - 2*FONTH;
+        int maxheight = 6*FONTH, height = 0, numlines = 0;
+        vector<int> lineheights;
+        loopv(conlines)
+        {
+            if(confade && totalmillis - conlines[i].millis >= confade*1000) break;
+            int linewidth, lineheight;
+            text_bounds(conlines[i].line, linewidth, lineheight, width);
+            if(height + lineheight > maxheight && numlines) break;
+            lineheights.add(lineheight);
+            height += lineheight;
+            numlines++;
+        }
+        if(!numlines) return;
+
+        int y = bottom - height;
+        for(int i = numlines-1; i >= 0; i--)
+        {
+            draw_text(conlines[i].line, x, y, 0xFF, 0xFF, 0xFF, conalpha, -1, width);
+            y += lineheights[i];
+        }
+    }
+};
+
+static chatconsole chatbuffer;
+
 void killfeedkill(const char *actor, const char *victim, int gun, bool teammate, bool gib)
 {
     killfeedbuffer.addkill(actor, victim, gun, teammate, gib);
@@ -248,6 +291,11 @@ void resetkillfeed()
 void renderkillfeed()
 {
     killfeedbuffer.render();
+}
+
+void renderchatbox()
+{
+    chatbuffer.render();
 }
 
 void setconskip(int *n) { con.setconskip(*n); }
@@ -290,6 +338,17 @@ void conoutf(const char *s, ...)
     clientlogf("%s", sf);
     con.addline(sf);
     delete[] conline; conline=newstring(sf);
+}
+
+void chatoutf(const char *s, ...)
+{
+    defvformatstring(sf, s, s);
+    if(standalonechatbox)
+    {
+        clientlogf("%s", sf);
+        chatbuffer.addline(sf);
+    }
+    else conoutf("%s", sf);
 }
 
 int rendercommand(int x, int y, int w)
